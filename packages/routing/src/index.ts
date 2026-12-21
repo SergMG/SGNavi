@@ -1,0 +1,107 @@
+import type { ModuleApi, ModuleContext } from '@maps/core';
+import { buildRouteUrl } from '@maps/maps';
+
+export interface Route {
+  id: string;
+  name: string;
+  from: string;
+  to: string;
+  url: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export const ROUTING_SERVICE = 'routing';
+export const RoutingEvents = { changed: 'routing:changed' } as const;
+
+const STORE = 'routes';
+const KEY = 'list';
+
+export function parseYandexRouteUrl(url: string): { from?: string; to?: string; url: string } | null {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return null;
+  }
+  if (!u.hostname.includes('yandex')) return null;
+  const rtext = u.searchParams.get('rtext');
+  if (!rtext) return null;
+  const parts = rtext.split('~').filter(Boolean);
+  if (parts.length < 2) return null;
+  return { from: parts[0], to: parts[parts.length - 1], url: u.toString() };
+}
+
+function makeId(): string {
+  return `r-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export class RoutingService {
+  private routes: Route[] = [];
+
+  constructor(private readonly ctx: ModuleContext) {}
+
+  get list(): Route[] {
+    return [...this.routes];
+  }
+
+  async load(): Promise<void> {
+    const saved = await this.ctx.storage.get<Route[]>(STORE, KEY);
+    this.routes = saved ?? [];
+  }
+
+  async create(input: { from: string; to: string; name?: string }): Promise<Route> {
+    const route: Route = {
+      id: makeId(),
+      name: input.name?.trim() || `${input.from} → ${input.to}`,
+      from: input.from,
+      to: input.to,
+      url: buildRouteUrl(input.from, input.to),
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    this.routes.unshift(route);
+    await this.persist();
+    return route;
+  }
+
+  async import(url: string): Promise<Route | null> {
+    const parsed = parseYandexRouteUrl(url);
+    if (!parsed?.from || !parsed.to) return null;
+    const route: Route = {
+      id: makeId(),
+      name: `${parsed.from} → ${parsed.to}`,
+      from: parsed.from,
+      to: parsed.to,
+      url: parsed.url,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    this.routes.unshift(route);
+    await this.persist();
+    return route;
+  }
+
+  async remove(id: string): Promise<void> {
+    this.routes = this.routes.filter((r) => r.id !== id);
+    await this.persist();
+  }
+
+  private async persist(): Promise<void> {
+    await this.ctx.storage.set(STORE, KEY, this.routes);
+    this.ctx.events.emit(RoutingEvents.changed, this.list);
+  }
+}
+
+let service: RoutingService | null = null;
+
+export const routingModule: ModuleApi = {
+  async init(ctx: ModuleContext): Promise<void> {
+    service = new RoutingService(ctx);
+    await service.load();
+    ctx.services.register(ROUTING_SERVICE, service);
+  },
+  stop(): void {
+    service = null;
+  },
+};

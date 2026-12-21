@@ -1,0 +1,19 @@
+{
+  "name": "maps-pwa",
+  "version": "0.1.0",
+  "private": true,
+  "description": "PWA «Карты + заправки» — модульное приложение на картах Яндекса",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @maps/pwa",
+    "build": "npm run build -w @maps/pwa",
+    "preview": "npm run preview -w @maps/pwa",
+    "icons": "node scripts/gen-icons.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
