@@ -3,6 +3,7 @@ import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import type { GeoPosition } from '@maps/geolocation';
 import type { Station } from '@maps/stations';
+import type { Place } from '@maps/places';
 import type { RouteVariant } from '@maps/georoute';
 import { formatDistance, formatDuration } from '@maps/georoute';
 
@@ -13,6 +14,7 @@ interface Props {
   message: string;
   pos: GeoPosition | null;
   stations: Station[];
+  places: Place[];
   onSelectVariant: (index: number) => void;
 }
 
@@ -25,6 +27,7 @@ export function RouteMapView({
   message,
   pos,
   stations,
+  places,
   onSelectVariant,
 }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -111,9 +114,20 @@ export function RouteMapView({
         .addTo(layer)
         .bindTooltip(s.name);
     }
+    for (const pl of places) {
+      L.circleMarker([pl.latitude, pl.longitude], {
+        radius: 6,
+        color: '#ffffff',
+        weight: 2,
+        fillColor: '#16a34a',
+        fillOpacity: 1,
+      })
+        .addTo(layer)
+        .bindTooltip(`★ ${pl.name}`);
+    }
 
     map.fitBounds(L.latLngBounds(latlngs), { padding: [24, 24] });
-  }, [variants, variantIndex]);
+  }, [variants, variantIndex, places]);
 
   return (
     <div className="route-map-wrap">

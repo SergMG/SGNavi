@@ -4,16 +4,27 @@ import type { MapCenter, Placemark } from '@maps/maps';
 import { GEOLOCATION_SERVICE } from '@maps/geolocation';
 import type { GeoPosition } from '@maps/geolocation';
 import type { Station } from '@maps/stations';
+import type { Place } from '@maps/places';
 import type { BootResult } from './bootstrap';
 
 const DEFAULT_CENTER: MapCenter = { latitude: 55.7558, longitude: 37.6173, zoom: 11 };
 
-export function MapView({ boot, stations }: { boot: BootResult; stations: Station[] }) {
+export function MapView({
+  boot,
+  stations,
+  places,
+}: {
+  boot: BootResult;
+  stations: Station[];
+  places: Place[];
+}) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const centerRef = useRef<MapCenter>(DEFAULT_CENTER);
   const stationsRef = useRef<Station[]>(stations);
   stationsRef.current = stations;
+  const placesRef = useRef<Place[]>(places);
+  placesRef.current = places;
 
   const render = useCallback(() => {
     if (!frameRef.current) return;
@@ -23,6 +34,9 @@ export function MapView({ boot, stations }: { boot: BootResult; stations: Statio
     if (p) placemarks.push({ latitude: p.latitude, longitude: p.longitude, style: 'pm2blm' });
     for (const s of stationsRef.current) {
       placemarks.push({ latitude: s.latitude, longitude: s.longitude, style: 'pm2rdm' });
+    }
+    for (const pl of placesRef.current) {
+      placemarks.push({ latitude: pl.latitude, longitude: pl.longitude, style: 'pm2gnm' });
     }
     frameRef.current.src = buildWidgetUrl(centerRef.current, placemarks);
   }, [boot]);
@@ -52,7 +66,7 @@ export function MapView({ boot, stations }: { boot: BootResult; stations: Statio
 
   useEffect(() => {
     render();
-  }, [render]);
+  }, [render, stations, places]);
 
   return <div className="map" ref={containerRef} />;
 }

@@ -1,6 +1,6 @@
 import type { ModuleApi, ModuleContext } from '@maps/core';
 import { fuelTypeIdsFromOsmTags } from '@maps/fuel-types';
-import { distanceToPolylineMeters, samplePolyline } from '@maps/georoute';
+import { distanceMeters, distanceToPolylineMeters, samplePolyline } from '@maps/georoute';
 
 export interface StationData {
   id: string;
@@ -27,8 +27,11 @@ export interface FuelSource {
 export const FUEL_SOURCE_SERVICE = 'fuelSource';
 
 const ENDPOINTS = [
+  // проверенное рабочее зеркало; остальные — запасные (могут быть временно недоступны)
+  'https://overpass.openstreetmap.fr/api/interpreter',
   'https://overpass-api.de/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
 ];
 
 interface OverpassElement {
@@ -74,16 +77,42 @@ export class OsmFuelSource implements FuelSource {
     radiusMeters: number,
   ): Promise<StationData[]> {
     if (polyline.length === 0) return [];
-    const samples = samplePolyline(polyline, Math.max(150, Math.round(radiusMeters / 2)));
-    const around = samples.map((p) => `${p.latitude},${p.longitude}`).join(',');
-    const queryRadius = Math.round(radiusMeters * 1.5);
-    const query = `[out:json][timeout:25];node["amenity"="fuel"](around:${queryRadius},${around});out body;`;
-    const list = await this.runQuery(query);
-    return list.filter(
-      (s) =>
-        distanceToPolylineMeters({ latitude: s.latitude, longitude: s.longitude }, polyline) <=
-        radiusMeters,
-    );
+
+    let total = 0;
+    for (let i = 1; i < polyline.length; i++) total += distanceMeters(polyline[i - 1], polyline[i]);
+
+    // На длинных маршрутах шаг выборки увеличиваем, чтобы не слать гигантский запрос.
+    const MAX_SAMPLES = 160;
+    let gap = Math.max(400, Math.round(radiusMeters / 2));
+    if (total / gap > MAX_SAMPLES) gap = Math.ceil(total / MAX_SAMPLES);
+    const samples = samplePolyline(polyline, gap);
+    const queryRadius = Math.round(radiusMeters + gap / 2);
+
+    const CHUNK = 25;
+    const found = new Map<string, StationData>();
+    let firstError: unknown = null;
+
+    for (let i = 0; i < samples.length; i += CHUNK) {
+      const part = samples.slice(i, i + CHUNK);
+      const around = part.map((p) => `${p.latitude},${p.longitude}`).join(',');
+      const query = `[out:json][timeout:25];node["amenity"="fuel"](around:${queryRadius},${around});out body;`;
+      try {
+        const list = await this.runQuery(query);
+        for (const s of list) {
+          if (found.has(s.id)) continue;
+          const dist = distanceToPolylineMeters(
+            { latitude: s.latitude, longitude: s.longitude },
+            polyline,
+          );
+          if (dist <= radiusMeters) found.set(s.id, s);
+        }
+      } catch (e) {
+        firstError = firstError ?? e;
+      }
+    }
+
+    if (found.size === 0 && firstError) throw firstError;
+    return [...found.values()];
   }
 
   async fetchStation(id: string): Promise<StationData | null> {

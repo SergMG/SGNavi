@@ -16,6 +16,8 @@ import { FuelPollingEvents } from '@maps/fuel-polling';
 import type { PollResult } from '@maps/fuel-polling';
 import { fetchRouteVariants, resolvePoint } from '@maps/georoute';
 import type { Point, RouteVariant } from '@maps/georoute';
+import { PLACES_SERVICE, PlacesEvents } from '@maps/places';
+import type { PlacesService, Place } from '@maps/places';
 import { MapView } from './MapView';
 import { RoutesPanel } from './RoutesPanel';
 import { RouteMapView } from './RouteMapView';
@@ -74,6 +76,7 @@ export function App() {
   const [selected, setSelected] = useState<Station[]>([]);
   const [hiddenBrands, setHiddenBrands] = useState<string[]>([]);
   const [routes, setRoutes] = useState<Route[]>([]);
+  const [places, setPlaces] = useState<Place[]>([]);
   const [selectedRouteId, setSelectedRouteId] = useState('');
   const [shownRouteId, setShownRouteId] = useState<string | null>(null);
   const [variants, setVariants] = useState<RouteVariant[]>([]);
@@ -110,10 +113,14 @@ export function App() {
         const routingSvc = b.ctx.services.get<RoutingService>(ROUTING_SERVICE);
         setRoutes(routingSvc?.list ?? []);
 
+        const placesSvc = b.ctx.services.get<PlacesService>(PLACES_SERVICE);
+        setPlaces(placesSvc?.list ?? []);
+
         offs.push(b.ctx.events.on<GeoPosition>(GeolocationEvents.position, (p) => setPos(p)));
         offs.push(b.ctx.events.on<GeolocationStatus>(GeolocationEvents.status, (s) => setStatus(s)));
         offs.push(b.ctx.events.on<Station[]>(StationsEvents.changed, (list) => setSelected(list)));
         offs.push(b.ctx.events.on<Route[]>(RoutingEvents.changed, (list) => setRoutes(list)));
+        offs.push(b.ctx.events.on<Place[]>(PlacesEvents.changed, (list) => setPlaces(list)));
         offs.push(
           b.ctx.events.on<PollResult>(FuelPollingEvents.result, (res) => {
             if (res.changes.length === 0) return;
@@ -329,6 +336,7 @@ export function App() {
                   message={variantsError}
                   pos={pos}
                   stations={visibleSelected}
+                  places={places}
                   onSelectVariant={setVariantIndex}
                 />
                 <button type="button" className="map-back" onClick={() => setShownRouteId(null)}>
@@ -336,7 +344,7 @@ export function App() {
                 </button>
               </>
             ) : (
-              <MapView boot={boot} stations={visibleSelected} />
+              <MapView boot={boot} stations={visibleSelected} places={places} />
             )}
           </section>
 
