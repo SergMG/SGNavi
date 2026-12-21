@@ -17,6 +17,7 @@ export function RoutesPanel({
   const svc = boot.ctx.services.get<RoutingService>(ROUTING_SERVICE);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
+  const [viaText, setViaText] = useState('');
   const [name, setName] = useState('');
   const [importUrl, setImportUrl] = useState('');
   const [routes, setRoutes] = useState<Route[]>(svc?.list ?? []);
@@ -36,15 +37,20 @@ export function RoutesPanel({
       setMsg('Укажите «откуда» и «куда»');
       return;
     }
+    const via = viaText
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean);
     // window.open — синхронно в обработчике клика, иначе Safari блокирует всплывалку
-    window.open(buildRouteUrl(from.trim(), to.trim()), '_blank', 'noopener,noreferrer');
-    const route = await svc.create({ from: from.trim(), to: to.trim(), name });
+    window.open(buildRouteUrl(from.trim(), to.trim(), via), '_blank', 'noopener,noreferrer');
+    const route = await svc.create({ from: from.trim(), to: to.trim(), name, via });
     onShowRoute(route.id);
     setFrom('');
     setTo('');
+    setViaText('');
     setName('');
     setMsg(`Маршрут «${route.name}» сохранён`);
-  }, [svc, from, to, name, onShowRoute]);
+  }, [svc, from, to, viaText, name, onShowRoute]);
 
   const doImport = useCallback(async () => {
     if (!svc || !importUrl.trim()) return;
@@ -75,6 +81,16 @@ export function RoutesPanel({
       <label className="field">
         <span>Куда</span>
         <input value={to} onChange={(e) => setTo(e.target.value)} placeholder="Адрес или координаты" />
+      </label>
+
+      <label className="field">
+        <span>Через точки (необязательно, по одной в строке)</span>
+        <textarea
+          value={viaText}
+          onChange={(e) => setViaText(e.target.value)}
+          placeholder="Адрес или координаты промежуточной точки"
+          rows={2}
+        />
       </label>
 
       <label className="field">
@@ -114,7 +130,8 @@ export function RoutesPanel({
                   <div>
                     <div className="station-name">{r.name}</div>
                     <div className="muted">
-                      {r.from} → {r.to}
+                      {r.from}
+                      {r.via && r.via.length > 0 ? ` → ${r.via.join(' → ')}` : ''} → {r.to}
                     </div>
                   </div>
                   <div className="row">

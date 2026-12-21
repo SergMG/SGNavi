@@ -14,7 +14,8 @@ import { ROUTING_SERVICE, RoutingEvents } from '@maps/routing';
 import type { RoutingService, Route } from '@maps/routing';
 import { FuelPollingEvents } from '@maps/fuel-polling';
 import type { PollResult } from '@maps/fuel-polling';
-import { fetchRouteGeometry, resolvePoint } from '@maps/georoute';
+import { fetchRouteVariants, resolvePoint } from '@maps/georoute';
+import type { Point, RouteVariant } from '@maps/georoute';
 import { MapView } from './MapView';
 import { RoutesPanel } from './RoutesPanel';
 import { RouteMapView } from './RouteMapView';
@@ -75,6 +76,10 @@ export function App() {
   const [routes, setRoutes] = useState<Route[]>([]);
   const [selectedRouteId, setSelectedRouteId] = useState('');
   const [shownRouteId, setShownRouteId] = useState<string | null>(null);
+  const [variants, setVariants] = useState<RouteVariant[]>([]);
+  const [variantIndex, setVariantIndex] = useState(0);
+  const [variantsStatus, setVariantsStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  const [variantsError, setVariantsError] = useState('');
   const [loading, setLoading] = useState(false);
   const [pollBanner, setPollBanner] = useState<string | null>(null);
 
@@ -165,13 +170,29 @@ export function App() {
     setLoading(true);
     setError(null);
     try {
-      const from = await resolvePoint(route.from);
-      const to = await resolvePoint(route.to);
-      if (!from || !to) {
-        setError('Не удалось определить координаты маршрута (укажите координаты «lat,lon» или точный адрес)');
-        return;
+      let geometry: Point[] | null = null;
+      if (shownRouteId === selectedRouteId && variants.length > 0) {
+        geometry = variants[Math.min(variantIndex, variants.length - 1)]?.geometry ?? null;
       }
-      const geometry = await fetchRouteGeometry(from, to);
+      if (!geometry) {
+        const from = await resolvePoint(route.from);
+        const to = await resolvePoint(route.to);
+        if (!from || !to) {
+          setError('Не удалось определить координаты маршрута (укажите координаты «lat,lon» или точный адрес)');
+          return;
+        }
+        const viaPoints: Point[] = [];
+        for (const v of route.via ?? []) {
+          const p = await resolvePoint(v);
+          if (!p) {
+            setError(`Не найдена точка: ${v}`);
+            return;
+          }
+          viaPoints.push(p);
+        }
+        const list = await fetchRouteVariants(from, to, viaPoints);
+        geometry = list[0].geometry;
+      }
       const list = await source.fetchStationsAlongRoute(geometry, 1000);
       setNearby(list);
     } catch (e) {
@@ -179,7 +200,7 @@ export function App() {
     } finally {
       setLoading(false);
     }
-  }, [boot, selectedRouteId, routes]);
+  }, [boot, selectedRouteId, routes, shownRouteId, variants, variantIndex]);
 
   const toggleStation = useCallback(
     (s: StationData) => {
@@ -228,6 +249,47 @@ export function App() {
   ].sort();
   const shownRoute = routes.find((r) => r.id === shownRouteId) ?? null;
 
+  useEffect(() => {
+    let cancelled = false;
+    if (!shownRoute) {
+      setVariants([]);
+      setVariantIndex(0);
+      setVariantsStatus('idle');
+      setVariantsError('');
+      return;
+    }
+    setVariantsStatus('loading');
+    setVariantsError('');
+    setVariants([]);
+    setVariantIndex(0);
+    (async () => {
+      try {
+        const from = await resolvePoint(shownRoute.from);
+        const to = await resolvePoint(shownRoute.to);
+        if (!from || !to) throw new Error('Не удалось определить координаты маршрута');
+        const viaPoints: Point[] = [];
+        for (const v of shownRoute.via ?? []) {
+          const p = await resolvePoint(v);
+          if (!p) throw new Error(`Не найдена точка: ${v}`);
+          viaPoints.push(p);
+        }
+        const list = await fetchRouteVariants(from, to, viaPoints);
+        if (cancelled) return;
+        setVariants(list);
+        setVariantIndex(0);
+        setVariantsStatus('ready');
+      } catch (e) {
+        if (!cancelled) {
+          setVariantsStatus('error');
+          setVariantsError(humanizeError(e));
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [shownRoute]);
+
   return (
     <main className="shell">
       <header>
@@ -260,7 +322,15 @@ export function App() {
           <section className="map-card">
             {shownRoute ? (
               <>
-                <RouteMapView route={shownRoute} pos={pos} stations={visibleSelected} />
+                <RouteMapView
+                  variants={variants}
+                  variantIndex={variantIndex}
+                  status={variantsStatus}
+                  message={variantsError}
+                  pos={pos}
+                  stations={visibleSelected}
+                  onSelectVariant={setVariantIndex}
+                />
                 <button type="button" className="map-back" onClick={() => setShownRouteId(null)}>
                   ← Карта Яндекса
                 </button>

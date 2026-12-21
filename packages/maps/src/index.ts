@@ -38,10 +38,10 @@ export function buildSiteUrl(center?: MapCenter): string {
   return `https://yandex.ru/maps/${qs ? `?${qs}` : ''}`;
 }
 
-export function buildRouteUrl(from: string, to: string): string {
+export function buildRouteUrl(from: string, to: string, via: string[] = []): string {
   // Яндекс ждёт literal-разделитель «~» между точками (URLSearchParams кодирует его в %7E,
   // и такая ссылка открывается без маршрута). Запятые в координатах тоже оставляем как есть.
-  const rtext = [from, to]
+  const rtext = [from, ...via, to]
     .map((p) => encodeURIComponent(p).replace(/%2C/gi, ','))
     .join('~');
   return `https://yandex.ru/maps/?rtext=${rtext}&rtt=auto`;

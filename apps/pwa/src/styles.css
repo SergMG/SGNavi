@@ -137,7 +137,8 @@ button.chip { cursor: pointer; }
 
 .field { display: block; margin: 8px 0; }
 .field > span { display: block; font-size: 13px; color: #999; margin-bottom: 4px; }
-.field input {
+.field input,
+.field textarea {
   width: 100%;
   background: #1f1f1f;
   border: 1px solid #333;
@@ -147,6 +148,7 @@ button.chip { cursor: pointer; }
   font-size: 15px;
   box-sizing: border-box;
 }
+.field textarea { resize: vertical; min-height: 44px; font-family: inherit; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .row input { flex: 1; }
 h3 { font-size: 14px; margin: 12px 0 4px; }
@@ -169,3 +171,24 @@ h3 { font-size: 14px; margin: 12px 0 4px; }
   margin: 8px 0;
   font-size: 14px;
 }
+
+.route-variants {
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 26px;
+  z-index: 1000;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.variant-chip {
+  background: rgba(17, 17, 17, 0.9);
+  color: #eee;
+  border: 1px solid #444;
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.variant-chip-on { background: #ffcc00; color: #111; border-color: #ffcc00; }

@@ -6,6 +6,7 @@ export interface Route {
   name: string;
   from: string;
   to: string;
+  via?: string[];
   url: string;
   createdAt: number;
   updatedAt: number;
@@ -17,7 +18,9 @@ export const RoutingEvents = { changed: 'routing:changed' } as const;
 const STORE = 'routes';
 const KEY = 'list';
 
-export function parseYandexRouteUrl(url: string): { from?: string; to?: string; url: string } | null {
+export function parseYandexRouteUrl(
+  url: string,
+): { from?: string; to?: string; via?: string[]; url: string } | null {
   let u: URL;
   try {
     u = new URL(url);
@@ -29,7 +32,7 @@ export function parseYandexRouteUrl(url: string): { from?: string; to?: string; 
   if (!rtext) return null;
   const parts = rtext.split('~').filter(Boolean);
   if (parts.length < 2) return null;
-  return { from: parts[0], to: parts[parts.length - 1], url: u.toString() };
+  return { from: parts[0], to: parts[parts.length - 1], via: parts.slice(1, -1), url: u.toString() };
 }
 
 function makeId(): string {
@@ -40,7 +43,7 @@ function makeId(): string {
 // Яндекс такие ссылки не распознаёт как маршрут. Пересобираем из from/to.
 function normalizeRoute(route: Route): Route {
   if (/%7E/i.test(route.url) && route.url.startsWith('https://yandex.ru/maps/')) {
-    return { ...route, url: buildRouteUrl(route.from, route.to) };
+    return { ...route, url: buildRouteUrl(route.from, route.to, route.via ?? []) };
   }
   return route;
 }
@@ -59,13 +62,15 @@ export class RoutingService {
     this.routes = (saved ?? []).map(normalizeRoute);
   }
 
-  async create(input: { from: string; to: string; name?: string }): Promise<Route> {
+  async create(input: { from: string; to: string; name?: string; via?: string[] }): Promise<Route> {
+    const via = (input.via ?? []).map((v) => v.trim()).filter(Boolean);
     const route: Route = {
       id: makeId(),
       name: input.name?.trim() || `${input.from} → ${input.to}`,
       from: input.from,
       to: input.to,
-      url: buildRouteUrl(input.from, input.to),
+      via: via.length > 0 ? via : undefined,
+      url: buildRouteUrl(input.from, input.to, via),
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };
@@ -77,11 +82,13 @@ export class RoutingService {
   async import(url: string): Promise<Route | null> {
     const parsed = parseYandexRouteUrl(url);
     if (!parsed?.from || !parsed.to) return null;
+    const via = parsed.via ?? [];
     const route: Route = {
       id: makeId(),
       name: `${parsed.from} → ${parsed.to}`,
       from: parsed.from,
       to: parsed.to,
+      via: via.length > 0 ? via : undefined,
       url: parsed.url,
       createdAt: Date.now(),
       updatedAt: Date.now(),
