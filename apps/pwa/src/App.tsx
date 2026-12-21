@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { bootstrap } from './bootstrap';
 import type { BootResult } from './bootstrap';
 import { GeolocationEvents, GEOLOCATION_SERVICE } from '@maps/geolocation';
@@ -83,6 +83,7 @@ export function App() {
   const [variantIndex, setVariantIndex] = useState(0);
   const [variantsStatus, setVariantsStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [variantsError, setVariantsError] = useState('');
+  const [focusPoint, setFocusPoint] = useState<{ latitude: number; longitude: number } | null>(null);
   const [loading, setLoading] = useState(false);
   const [pollBanner, setPollBanner] = useState<string | null>(null);
 
@@ -245,8 +246,14 @@ export function App() {
     window.open(buildSiteUrl(center), '_blank', 'noopener,noreferrer');
   }, [pos]);
 
-  const visibleNearby = nearby.filter((s) => !s.brand || !hiddenBrands.includes(s.brand));
-  const visibleSelected = selected.filter((s) => !s.brand || !hiddenBrands.includes(s.brand));
+  const visibleNearby = useMemo(
+    () => nearby.filter((s) => !s.brand || !hiddenBrands.includes(s.brand)),
+    [nearby, hiddenBrands],
+  );
+  const visibleSelected = useMemo(
+    () => selected.filter((s) => !s.brand || !hiddenBrands.includes(s.brand)),
+    [selected, hiddenBrands],
+  );
   const brands = [
     ...new Set(
       [...nearby, ...selected]
@@ -255,6 +262,20 @@ export function App() {
     ),
   ].sort();
   const shownRoute = routes.find((r) => r.id === shownRouteId) ?? null;
+
+  const focusOnStation = useCallback(
+    (s: { latitude: number; longitude: number }) => {
+      if (!boot) return;
+      if (shownRoute) {
+        setFocusPoint({ latitude: s.latitude, longitude: s.longitude });
+      } else {
+        const maps = boot.ctx.services.get<MapsService>(MAPS_SERVICE);
+        maps?.recenter({ latitude: s.latitude, longitude: s.longitude, zoom: 15 });
+      }
+      document.querySelector('.map-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    },
+    [boot, shownRoute],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -337,6 +358,8 @@ export function App() {
                   pos={pos}
                   stations={visibleSelected}
                   places={places}
+                  nearby={visibleNearby}
+                  focus={focusPoint}
                   onSelectVariant={setVariantIndex}
                 />
                 <button type="button" className="map-back" onClick={() => setShownRouteId(null)}>
@@ -344,7 +367,12 @@ export function App() {
                 </button>
               </>
             ) : (
-              <MapView boot={boot} stations={visibleSelected} places={places} />
+              <MapView
+                boot={boot}
+                stations={visibleSelected}
+                places={places}
+                nearby={visibleNearby}
+              />
             )}
           </section>
 
@@ -454,9 +482,14 @@ export function App() {
                   <li key={s.id} className="station">
                     <div className="station-head">
                       <span className="station-name">{s.name}</span>
-                      <button type="button" className="mini" onClick={() => toggleStation(s)}>
-                        {saved ? 'Убрать' : 'Сохранить'}
-                      </button>
+                      <div className="row">
+                        <button type="button" className="mini" onClick={() => focusOnStation(s)}>
+                          На карте
+                        </button>
+                        <button type="button" className="mini" onClick={() => toggleStation(s)}>
+                          {saved ? 'Убрать' : 'Сохранить'}
+                        </button>
+                      </div>
                     </div>
                     <div className="chips">
                       {s.fuelTypes.length === 0 && (

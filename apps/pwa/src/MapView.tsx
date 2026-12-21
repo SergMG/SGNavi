@@ -5,6 +5,7 @@ import { GEOLOCATION_SERVICE } from '@maps/geolocation';
 import type { GeoPosition } from '@maps/geolocation';
 import type { Station } from '@maps/stations';
 import type { Place } from '@maps/places';
+import type { StationData } from '@maps/fuel-source-osm';
 import type { BootResult } from './bootstrap';
 
 const DEFAULT_CENTER: MapCenter = { latitude: 55.7558, longitude: 37.6173, zoom: 11 };
@@ -13,10 +14,12 @@ export function MapView({
   boot,
   stations,
   places,
+  nearby,
 }: {
   boot: BootResult;
   stations: Station[];
   places: Place[];
+  nearby: StationData[];
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
@@ -25,6 +28,8 @@ export function MapView({
   stationsRef.current = stations;
   const placesRef = useRef<Place[]>(places);
   placesRef.current = places;
+  const nearbyRef = useRef<StationData[]>(nearby);
+  nearbyRef.current = nearby;
 
   const render = useCallback(() => {
     if (!frameRef.current) return;
@@ -37,6 +42,11 @@ export function MapView({
     }
     for (const pl of placesRef.current) {
       placemarks.push({ latitude: pl.latitude, longitude: pl.longitude, style: 'pm2gnm' });
+    }
+    const savedIds = new Set(stationsRef.current.map((s) => s.id));
+    for (const n of nearbyRef.current) {
+      if (savedIds.has(n.id)) continue;
+      placemarks.push({ latitude: n.latitude, longitude: n.longitude, style: 'pm2ylm' });
     }
     frameRef.current.src = buildWidgetUrl(centerRef.current, placemarks);
   }, [boot]);
@@ -66,7 +76,7 @@ export function MapView({
 
   useEffect(() => {
     render();
-  }, [render, stations, places]);
+  }, [render, stations, places, nearby]);
 
   return <div className="map" ref={containerRef} />;
 }

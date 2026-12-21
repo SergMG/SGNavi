@@ -4,6 +4,7 @@ import 'leaflet/dist/leaflet.css';
 import type { GeoPosition } from '@maps/geolocation';
 import type { Station } from '@maps/stations';
 import type { Place } from '@maps/places';
+import type { StationData } from '@maps/fuel-source-osm';
 import type { RouteVariant } from '@maps/georoute';
 import { formatDistance, formatDuration } from '@maps/georoute';
 
@@ -15,6 +16,8 @@ interface Props {
   pos: GeoPosition | null;
   stations: Station[];
   places: Place[];
+  nearby: StationData[];
+  focus: { latitude: number; longitude: number } | null;
   onSelectVariant: (index: number) => void;
 }
 
@@ -28,6 +31,8 @@ export function RouteMapView({
   pos,
   stations,
   places,
+  nearby,
+  focus,
   onSelectVariant,
 }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -103,8 +108,22 @@ export function RouteMapView({
         .addTo(layer)
         .bindTooltip('Я');
     }
+
+    const savedIds = new Set(stationsRef.current.map((s) => s.id));
     for (const s of stationsRef.current) {
       L.circleMarker([s.latitude, s.longitude], {
+        radius: 6,
+        color: '#fff',
+        weight: 2,
+        fillColor: '#ef4444',
+        fillOpacity: 1,
+      })
+        .addTo(layer)
+        .bindTooltip(s.name);
+    }
+    for (const n of nearby) {
+      if (savedIds.has(n.id)) continue;
+      L.circleMarker([n.latitude, n.longitude], {
         radius: 5,
         color: '#7a5b00',
         weight: 1,
@@ -112,7 +131,7 @@ export function RouteMapView({
         fillOpacity: 1,
       })
         .addTo(layer)
-        .bindTooltip(s.name);
+        .bindTooltip(n.name);
     }
     for (const pl of places) {
       L.circleMarker([pl.latitude, pl.longitude], {
@@ -127,7 +146,13 @@ export function RouteMapView({
     }
 
     map.fitBounds(L.latLngBounds(latlngs), { padding: [24, 24] });
-  }, [variants, variantIndex, places]);
+  }, [variants, variantIndex, places, nearby]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !focus) return;
+    map.setView([focus.latitude, focus.longitude], Math.max(map.getZoom(), 15));
+  }, [focus]);
 
   return (
     <div className="route-map-wrap">
