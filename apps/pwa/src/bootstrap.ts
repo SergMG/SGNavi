@@ -56,6 +56,12 @@ export function bootstrap(): Promise<BootResult> {
       });
 
       registry.register({
+        id: 'places',
+        version: '0.1.0',
+        load: async () => (await import('@maps/places')).placesModule,
+      });
+
+      registry.register({
         id: 'fuel-polling',
         version: '0.1.0',
         load: async () => (await import('@maps/fuel-polling')).fuelPollingModule,

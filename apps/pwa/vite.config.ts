@@ -43,9 +43,10 @@ export default defineConfig(() => {
         '@maps/stations',
         '@maps/fuel-types',
         '@maps/fuel-source-osm',
-        '@maps/georoute',
-        '@maps/fuel-polling',
-      ],
+      '@maps/georoute',
+      '@maps/fuel-polling',
+      '@maps/places',
+    ],
     },
   };
 });

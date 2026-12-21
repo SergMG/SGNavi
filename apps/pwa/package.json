@@ -17,6 +17,7 @@
     "@maps/geolocation": "*",
     "@maps/georoute": "*",
     "@maps/maps": "*",
+    "@maps/places": "*",
     "@maps/routing": "*",
     "@maps/stations": "*",
     "@maps/storage": "*",
