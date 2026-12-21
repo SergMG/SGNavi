@@ -50,6 +50,17 @@ function statusText(s: GeolocationStatus): string {
   }
 }
 
+function humanizeError(e: unknown): string {
+  const msg = e instanceof Error ? e.message : String(e);
+  if (/did not match the expected pattern|Unexpected token|Unexpected end|JSON/i.test(msg)) {
+    return 'Сервис данных вернул некорректный ответ. Попробуйте ещё раз.';
+  }
+  if (/Load failed|Failed to fetch|NetworkError|network/i.test(msg)) {
+    return 'Нет соединения с сервисом данных. Проверьте интернет и повторите.';
+  }
+  return msg || 'Неизвестная ошибка';
+}
+
 export function App() {
   const online = useOnline();
   const [boot, setBoot] = useState<BootResult | null>(null);
@@ -108,7 +119,7 @@ export function App() {
           }),
         );
       } catch (e) {
-        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
+        if (!cancelled) setError(humanizeError(e));
       }
     })();
     return () => {
@@ -138,7 +149,7 @@ export function App() {
       );
       setNearby(list);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(humanizeError(e));
     } finally {
       setLoading(false);
     }
@@ -162,7 +173,7 @@ export function App() {
       const list = await source.fetchStationsAlongRoute(geometry, 1000);
       setNearby(list);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(humanizeError(e));
     } finally {
       setLoading(false);
     }
@@ -223,7 +234,14 @@ export function App() {
         </span>
       </header>
 
-      {error && <p className="err">Ошибка: {error}</p>}
+      {error && (
+        <p className="err">
+          Ошибка: {error}
+          <button type="button" className="mini" onClick={() => setError(null)} style={{ marginLeft: 8 }}>
+            ×
+          </button>
+        </p>
+      )}
       {pollBanner && (
         <p className="banner">
           {pollBanner}

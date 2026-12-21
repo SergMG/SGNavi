@@ -105,7 +105,17 @@ export class OsmFuelSource implements FuelSource {
           continue;
         }
         if (!res.ok) throw new Error(`Overpass HTTP ${res.status}`);
-        const json = (await res.json()) as { elements?: OverpassElement[] };
+        let json: { elements?: OverpassElement[] };
+        try {
+          json = JSON.parse(await res.text()) as { elements?: OverpassElement[] };
+        } catch {
+          lastError = new Error('Overpass вернул некорректный ответ, пробуем другое зеркало…');
+          continue;
+        }
+        if (!Array.isArray(json.elements)) {
+          lastError = new Error('Overpass вернул неожиданный ответ');
+          continue;
+        }
         return parseOverpass(json);
       } catch (e) {
         lastError = e;

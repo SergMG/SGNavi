@@ -21,7 +21,7 @@ export async function geocode(text: string): Promise<Point | null> {
     const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(text)}&limit=1`;
     const res = await fetch(url, { headers: { Accept: 'application/json' } });
     if (!res.ok) return null;
-    const json = (await res.json()) as {
+    const json = JSON.parse(await res.text()) as {
       features?: Array<{ geometry?: { coordinates?: [number, number] } }>;
     };
     const c = json.features?.[0]?.geometry?.coordinates;
@@ -45,10 +45,16 @@ export async function fetchRouteGeometry(from: Point, to: Point): Promise<Point[
     `?overview=full&geometries=geojson`;
   const res = await fetch(url, { headers: { Accept: 'application/json' } });
   if (!res.ok) throw new Error(`OSRM HTTP ${res.status}`);
-  const json = (await res.json()) as {
+  type OsrmResponse = {
     code?: string;
     routes?: Array<{ geometry?: { coordinates?: [number, number][] } }>;
   };
+  let json: OsrmResponse;
+  try {
+    json = JSON.parse(await res.text()) as OsrmResponse;
+  } catch {
+    throw new Error('OSRM вернул некорректный ответ');
+  }
   if (json.code !== 'Ok' || !json.routes?.[0]?.geometry?.coordinates) {
     throw new Error('Маршрут не найден');
   }
