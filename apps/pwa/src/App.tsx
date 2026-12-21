@@ -17,6 +17,7 @@ import type { PollResult } from '@maps/fuel-polling';
 import { fetchRouteGeometry, resolvePoint } from '@maps/georoute';
 import { MapView } from './MapView';
 import { RoutesPanel } from './RoutesPanel';
+import { RouteMapView } from './RouteMapView';
 
 function useOnline(): boolean {
   const [online, setOnline] = useState(() => navigator.onLine);
@@ -73,6 +74,7 @@ export function App() {
   const [hiddenBrands, setHiddenBrands] = useState<string[]>([]);
   const [routes, setRoutes] = useState<Route[]>([]);
   const [selectedRouteId, setSelectedRouteId] = useState('');
+  const [shownRouteId, setShownRouteId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [pollBanner, setPollBanner] = useState<string | null>(null);
 
@@ -224,6 +226,7 @@ export function App() {
         .filter((b): b is string => typeof b === 'string' && b.length > 0),
     ),
   ].sort();
+  const shownRoute = routes.find((r) => r.id === shownRouteId) ?? null;
 
   return (
     <main className="shell">
@@ -255,7 +258,16 @@ export function App() {
       {boot && (
         <>
           <section className="map-card">
-            <MapView boot={boot} stations={visibleSelected} />
+            {shownRoute ? (
+              <>
+                <RouteMapView route={shownRoute} pos={pos} stations={visibleSelected} />
+                <button type="button" className="map-back" onClick={() => setShownRouteId(null)}>
+                  ← Карта Яндекса
+                </button>
+              </>
+            ) : (
+              <MapView boot={boot} stations={visibleSelected} />
+            )}
           </section>
 
           <section className="card">
@@ -330,7 +342,10 @@ export function App() {
               <select
                 className="select"
                 value={selectedRouteId}
-                onChange={(e) => setSelectedRouteId(e.target.value)}
+                onChange={(e) => {
+                  setSelectedRouteId(e.target.value);
+                  if (e.target.value) setShownRouteId(e.target.value);
+                }}
               >
                 <option value="">— выберите маршрут —</option>
                 {routes.map((r) => (
@@ -390,7 +405,14 @@ export function App() {
             </p>
           </section>
 
-          <RoutesPanel boot={boot} pos={pos} />
+          <RoutesPanel
+            boot={boot}
+            pos={pos}
+            onShowRoute={(id) => {
+              setShownRouteId(id);
+              setSelectedRouteId(id);
+            }}
+          />
         </>
       )}
     </main>

@@ -2,9 +2,18 @@ import { useCallback, useEffect, useState } from 'react';
 import { ROUTING_SERVICE, RoutingEvents } from '@maps/routing';
 import type { RoutingService, Route } from '@maps/routing';
 import type { GeoPosition } from '@maps/geolocation';
+import { buildRouteUrl } from '@maps/maps';
 import type { BootResult } from './bootstrap';
 
-export function RoutesPanel({ boot, pos }: { boot: BootResult; pos: GeoPosition | null }) {
+export function RoutesPanel({
+  boot,
+  pos,
+  onShowRoute,
+}: {
+  boot: BootResult;
+  pos: GeoPosition | null;
+  onShowRoute: (id: string) => void;
+}) {
   const svc = boot.ctx.services.get<RoutingService>(ROUTING_SERVICE);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
@@ -27,13 +36,15 @@ export function RoutesPanel({ boot, pos }: { boot: BootResult; pos: GeoPosition 
       setMsg('Укажите «откуда» и «куда»');
       return;
     }
+    // window.open — синхронно в обработчике клика, иначе Safari блокирует всплывалку
+    window.open(buildRouteUrl(from.trim(), to.trim()), '_blank', 'noopener,noreferrer');
     const route = await svc.create({ from: from.trim(), to: to.trim(), name });
-    window.open(route.url, '_blank', 'noopener,noreferrer');
+    onShowRoute(route.id);
     setFrom('');
     setTo('');
     setName('');
     setMsg(`Маршрут «${route.name}» сохранён`);
-  }, [svc, from, to, name]);
+  }, [svc, from, to, name, onShowRoute]);
 
   const doImport = useCallback(async () => {
     if (!svc || !importUrl.trim()) return;
@@ -41,10 +52,11 @@ export function RoutesPanel({ boot, pos }: { boot: BootResult; pos: GeoPosition 
     if (route) {
       setImportUrl('');
       setMsg(`Импортирован маршрут «${route.name}»`);
+      onShowRoute(route.id);
     } else {
       setMsg('Не удалось распознать ссылку Яндекс.Карт');
     }
-  }, [svc, importUrl]);
+  }, [svc, importUrl, onShowRoute]);
 
   return (
     <section className="card">
@@ -106,6 +118,9 @@ export function RoutesPanel({ boot, pos }: { boot: BootResult; pos: GeoPosition 
                     </div>
                   </div>
                   <div className="row">
+                    <button type="button" className="mini" onClick={() => onShowRoute(r.id)}>
+                      На карте
+                    </button>
                     <button type="button" className="mini" onClick={() => window.open(r.url, '_blank', 'noopener,noreferrer')}>
                       Открыть
                     </button>

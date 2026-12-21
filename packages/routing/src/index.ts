@@ -36,6 +36,15 @@ function makeId(): string {
   return `r-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+// Старые ссылки собраны через URLSearchParams и содержат %7E вместо «~» —
+// Яндекс такие ссылки не распознаёт как маршрут. Пересобираем из from/to.
+function normalizeRoute(route: Route): Route {
+  if (/%7E/i.test(route.url) && route.url.startsWith('https://yandex.ru/maps/')) {
+    return { ...route, url: buildRouteUrl(route.from, route.to) };
+  }
+  return route;
+}
+
 export class RoutingService {
   private routes: Route[] = [];
 
@@ -47,7 +56,7 @@ export class RoutingService {
 
   async load(): Promise<void> {
     const saved = await this.ctx.storage.get<Route[]>(STORE, KEY);
-    this.routes = saved ?? [];
+    this.routes = (saved ?? []).map(normalizeRoute);
   }
 
   async create(input: { from: string; to: string; name?: string }): Promise<Route> {

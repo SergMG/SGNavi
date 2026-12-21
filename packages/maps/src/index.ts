@@ -39,10 +39,12 @@ export function buildSiteUrl(center?: MapCenter): string {
 }
 
 export function buildRouteUrl(from: string, to: string): string {
-  const params = new URLSearchParams();
-  params.set('rtext', `${from}~${to}`);
-  params.set('rtt', 'auto');
-  return `https://yandex.ru/maps/?${params.toString()}`;
+  // Яндекс ждёт literal-разделитель «~» между точками (URLSearchParams кодирует его в %7E,
+  // и такая ссылка открывается без маршрута). Запятые в координатах тоже оставляем как есть.
+  const rtext = [from, to]
+    .map((p) => encodeURIComponent(p).replace(/%2C/gi, ','))
+    .join('~');
+  return `https://yandex.ru/maps/?rtext=${rtext}&rtt=auto`;
 }
 
 export function createMapFrame(container: HTMLElement, url: string): HTMLIFrameElement {
