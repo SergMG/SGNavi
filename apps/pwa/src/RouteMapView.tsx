@@ -7,6 +7,7 @@ import type { Place } from '@maps/places';
 import type { StationData } from '@maps/fuel-source-osm';
 import type { RouteVariant } from '@maps/georoute';
 import { formatDistance, formatDuration, routeProgress } from '@maps/georoute';
+import { freshnessColor, updatedAtLabel } from './freshness';
 
 interface Props {
   variants: RouteVariant[];
@@ -104,33 +105,33 @@ export function RouteMapView({
       const savedIds = new Set(stationsRef.current.map((s) => s.id));
       for (const s of stationsRef.current) {
         L.circleMarker([s.latitude, s.longitude], {
-          radius: 6,
+          radius: 7,
           color: '#fff',
           weight: 2,
-          fillColor: '#ef4444',
+          fillColor: freshnessColor(s.osmUpdatedAt),
           fillOpacity: 1,
         })
           .addTo(layer)
-          .bindTooltip(s.name);
+          .bindTooltip(`${s.name} · обновлено: ${updatedAtLabel(s.osmUpdatedAt)}`);
       }
       for (const n of nearby) {
         if (savedIds.has(n.id)) continue;
         L.circleMarker([n.latitude, n.longitude], {
           radius: 5,
-          color: '#7a5b00',
+          color: '#fff',
           weight: 1,
-          fillColor: '#facc15',
+          fillColor: freshnessColor(n.osmUpdatedAt),
           fillOpacity: 1,
         })
           .addTo(layer)
-          .bindTooltip(n.name);
+          .bindTooltip(`${n.name} · обновлено: ${updatedAtLabel(n.osmUpdatedAt)}`);
       }
       for (const pl of places) {
         L.circleMarker([pl.latitude, pl.longitude], {
           radius: 6,
           color: '#ffffff',
           weight: 2,
-          fillColor: '#16a34a',
+          fillColor: '#7c3aed',
           fillOpacity: 1,
         })
           .addTo(layer)

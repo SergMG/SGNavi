@@ -79,6 +79,15 @@ export class FuelPollingService {
           changes.push({ stationId: st.id, stationName: st.name, fuelType, available: nowHas });
         }
         this.lastFuelTypes.set(st.id, fresh.fuelTypes);
+        if (
+          st.osmUpdatedAt !== fresh.osmUpdatedAt ||
+          st.fuelTypes.join(',') !== fresh.fuelTypes.join(',')
+        ) {
+          await stationsSvc?.update(st.id, {
+            fuelTypes: fresh.fuelTypes,
+            osmUpdatedAt: fresh.osmUpdatedAt,
+          });
+        }
       } catch {
         // отдельную станцию пропускаем при ошибке сети
       }

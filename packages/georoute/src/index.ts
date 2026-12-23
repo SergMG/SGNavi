@@ -259,6 +259,33 @@ export function routeProgress(point: Point, polyline: Point[]): RouteProgress | 
   };
 }
 
+export interface AlongRoutePoint {
+  point: Point;
+  distance: number; // meters from the start
+}
+
+export function pointAtDistance(polyline: Point[], distance: number): AlongRoutePoint | null {
+  if (polyline.length === 0) return null;
+  if (distance <= 0) return { point: polyline[0], distance: 0 };
+
+  let acc = 0;
+  for (let i = 1; i < polyline.length; i++) {
+    const seg = distanceMeters(polyline[i - 1], polyline[i]);
+    if (acc + seg >= distance) {
+      const t = seg > 0 ? (distance - acc) / seg : 0;
+      return {
+        point: {
+          latitude: polyline[i - 1].latitude + (polyline[i].latitude - polyline[i - 1].latitude) * t,
+          longitude: polyline[i - 1].longitude + (polyline[i].longitude - polyline[i - 1].longitude) * t,
+        },
+        distance,
+      };
+    }
+    acc += seg;
+  }
+  return { point: polyline[polyline.length - 1], distance: acc };
+}
+
 export function distanceMeters(a: Point, b: Point): number {
   const R = 6371000;
   const toRad = (d: number) => (d * Math.PI) / 180;

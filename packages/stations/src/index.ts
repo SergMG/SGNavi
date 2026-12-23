@@ -9,6 +9,7 @@ export interface Station {
   fuelTypes: string[];
   source: 'osm';
   updatedAt: number;
+  osmUpdatedAt?: number;
 }
 
 export const STATIONS_SERVICE = 'stations';
@@ -44,6 +45,13 @@ export class StationsService {
 
   async remove(id: string): Promise<void> {
     this.selected = this.selected.filter((s) => s.id !== id);
+    await this.persist();
+  }
+
+  async update(id: string, patch: Partial<Station>): Promise<void> {
+    const idx = this.selected.findIndex((s) => s.id === id);
+    if (idx < 0) return;
+    this.selected = this.selected.map((s, i) => (i === idx ? { ...s, ...patch } : s));
     await this.persist();
   }
 

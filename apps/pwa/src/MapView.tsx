@@ -7,8 +7,16 @@ import type { Station } from '@maps/stations';
 import type { Place } from '@maps/places';
 import type { StationData } from '@maps/fuel-source-osm';
 import type { BootResult } from './bootstrap';
+import { freshnessLevel } from './freshness';
 
 const DEFAULT_CENTER: MapCenter = { latitude: 55.7558, longitude: 37.6173, zoom: 11 };
+
+function stationStyle(updatedAt?: number): string {
+  const level = freshnessLevel(updatedAt);
+  if (level === 'fresh') return 'pm2gnm';
+  if (level === 'mid') return 'pm2ywm';
+  return 'pm2grm';
+}
 
 export function MapView({
   boot,
@@ -38,15 +46,15 @@ export function MapView({
     const placemarks: Placemark[] = [];
     if (p) placemarks.push({ latitude: p.latitude, longitude: p.longitude, style: 'pm2blm' });
     for (const s of stationsRef.current) {
-      placemarks.push({ latitude: s.latitude, longitude: s.longitude, style: 'pm2rdm' });
+      placemarks.push({ latitude: s.latitude, longitude: s.longitude, style: stationStyle(s.osmUpdatedAt) });
     }
     for (const pl of placesRef.current) {
-      placemarks.push({ latitude: pl.latitude, longitude: pl.longitude, style: 'pm2gnm' });
+      placemarks.push({ latitude: pl.latitude, longitude: pl.longitude, style: 'pm2vvm' });
     }
     const savedIds = new Set(stationsRef.current.map((s) => s.id));
     for (const n of nearbyRef.current) {
       if (savedIds.has(n.id)) continue;
-      placemarks.push({ latitude: n.latitude, longitude: n.longitude, style: 'pm2ylm' });
+      placemarks.push({ latitude: n.latitude, longitude: n.longitude, style: stationStyle(n.osmUpdatedAt) });
     }
     frameRef.current.src = buildWidgetUrl(centerRef.current, placemarks);
   }, [boot]);

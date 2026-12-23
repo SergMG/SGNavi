@@ -9,6 +9,7 @@ export interface StationData {
   latitude: number;
   longitude: number;
   fuelTypes: string[];
+  osmUpdatedAt?: number; // время последнего изменения объекта в OSM (timestamp / check_date)
 }
 
 export interface FuelSource {
@@ -39,6 +40,7 @@ interface OverpassElement {
   id?: number;
   lat?: number;
   lon?: number;
+  timestamp?: string;
   tags?: Record<string, string>;
 }
 
@@ -49,6 +51,16 @@ function parseOverpass(json: { elements?: OverpassElement[] }): StationData[] {
       continue;
     }
     const tags = el.tags;
+    let osmUpdatedAt: number | undefined;
+    if (typeof el.timestamp === 'string') {
+      const t = Date.parse(el.timestamp);
+      if (Number.isFinite(t)) osmUpdatedAt = t;
+    }
+    const checkDate = tags['check_date'];
+    if (checkDate) {
+      const t = Date.parse(checkDate);
+      if (Number.isFinite(t) && (osmUpdatedAt === undefined || t > osmUpdatedAt)) osmUpdatedAt = t;
+    }
     result.push({
       id: `osm:n${el.id}`,
       name: tags['name'] ?? tags['brand'] ?? 'АЗС',
@@ -56,6 +68,7 @@ function parseOverpass(json: { elements?: OverpassElement[] }): StationData[] {
       latitude: el.lat,
       longitude: el.lon,
       fuelTypes: fuelTypeIdsFromOsmTags(tags),
+      osmUpdatedAt,
     });
   }
   return result;
@@ -68,7 +81,7 @@ export class OsmFuelSource implements FuelSource {
     center: { latitude: number; longitude: number },
     radiusMeters: number,
   ): Promise<StationData[]> {
-    const query = `[out:json][timeout:25];node["amenity"="fuel"](around:${radiusMeters},${center.latitude},${center.longitude});out body;`;
+    const query = `[out:json][timeout:25];node["amenity"="fuel"](around:${radiusMeters},${center.latitude},${center.longitude});out meta;`;
     return this.runQuery(query);
   }
 
@@ -95,7 +108,7 @@ export class OsmFuelSource implements FuelSource {
     for (let i = 0; i < samples.length; i += CHUNK) {
       const part = samples.slice(i, i + CHUNK);
       const around = part.map((p) => `${p.latitude},${p.longitude}`).join(',');
-      const query = `[out:json][timeout:25];node["amenity"="fuel"](around:${queryRadius},${around});out body;`;
+      const query = `[out:json][timeout:25];node["amenity"="fuel"](around:${queryRadius},${around});out meta;`;
       try {
         const list = await this.runQuery(query);
         for (const s of list) {
@@ -118,7 +131,7 @@ export class OsmFuelSource implements FuelSource {
   async fetchStation(id: string): Promise<StationData | null> {
     const m = /^osm:n(\d+)$/.exec(id);
     if (!m) return null;
-    const query = `[out:json][timeout:25];node(${m[1]});out body;`;
+    const query = `[out:json][timeout:25];node(${m[1]});out meta;`;
     const list = await this.runQuery(query);
     return list[0] ?? null;
   }
@@ -128,29 +141,39 @@ export class OsmFuelSource implements FuelSource {
     for (const endpoint of ENDPOINTS) {
       try {
         const url = `${endpoint}?data=${encodeURIComponent(query)}`;
-        const res = await fetch(url, { headers: { Accept: 'application/json' } });
-        if (res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504) {
-          lastError = new Error(`Overpass занят (${res.status}), пробуем другое зеркало…`);
-          continue;
-        }
-        if (!res.ok) throw new Error(`Overpass HTTP ${res.status}`);
-        let json: { elements?: OverpassElement[] };
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 20000);
         try {
-          json = JSON.parse(await res.text()) as { elements?: OverpassElement[] };
-        } catch {
-          lastError = new Error('Overpass вернул некорректный ответ, пробуем другое зеркало…');
-          continue;
+          const res = await fetch(url, {
+            headers: { Accept: 'application/json' },
+            signal: controller.signal,
+          });
+          if (res.status === 429 || res.status === 502 || res.status === 503 || res.status === 504) {
+            lastError = new Error(`Overpass занят (${res.status}), пробуем другое зеркало…`);
+            continue;
+          }
+          if (!res.ok) throw new Error(`Overpass HTTP ${res.status}`);
+          let json: { elements?: OverpassElement[] };
+          try {
+            json = JSON.parse(await res.text()) as { elements?: OverpassElement[] };
+          } catch {
+            lastError = new Error('Overpass вернул некорректный ответ, пробуем другое зеркало…');
+            continue;
+          }
+          if (!Array.isArray(json.elements)) {
+            lastError = new Error('Overpass вернул неожиданный ответ');
+            continue;
+          }
+          return parseOverpass(json);
+        } finally {
+          clearTimeout(timer);
         }
-        if (!Array.isArray(json.elements)) {
-          lastError = new Error('Overpass вернул неожиданный ответ');
-          continue;
-        }
-        return parseOverpass(json);
       } catch (e) {
         lastError = e;
       }
     }
-    throw lastError instanceof Error ? lastError : new Error('Overpass недоступен');
+    console.warn('Overpass: все зеркала недоступны', lastError);
+    throw new Error('Overpass временно недоступен (все зеркала). Попробуйте позже.');
   }
 }
 
