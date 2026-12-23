@@ -47,6 +47,27 @@ export function buildRouteUrl(from: string, to: string, via: string[] = []): str
   return `https://yandex.ru/maps/?rtext=${rtext}&rtt=auto`;
 }
 
+export interface NavPoint {
+  latitude: number;
+  longitude: number;
+}
+
+// Deep-link Яндекс.Навигатора «построить маршрут по точкам».
+// Без подписи приложения Навигатор ограничивает запуски по URL: 5 за 24 часа на устройство,
+// дальше откроется веб-версия Навигатора.
+export function buildNavigatorUrl(from: NavPoint, to: NavPoint, via: NavPoint[] = []): string {
+  const parts: string[] = [
+    `lat_from=${from.latitude.toFixed(6)}`,
+    `lon_from=${from.longitude.toFixed(6)}`,
+    `lat_to=${to.latitude.toFixed(6)}`,
+    `lon_to=${to.longitude.toFixed(6)}`,
+  ];
+  via.forEach((p, i) => {
+    parts.push(`lat_via_${i}=${p.latitude.toFixed(6)}`, `lon_via_${i}=${p.longitude.toFixed(6)}`);
+  });
+  return `yandexnavi://build_route_on_map?${parts.join('&')}`;
+}
+
 export function createMapFrame(container: HTMLElement, url: string): HTMLIFrameElement {
   const iframe = document.createElement('iframe');
   iframe.setAttribute('allow', 'geolocation; fullscreen');

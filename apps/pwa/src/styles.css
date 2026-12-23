@@ -62,6 +62,22 @@ h2 { font-size: 16px; margin: 0 0 8px; }
   vertical-align: baseline;
 }
 
+.plan-div-icon { background: transparent; border: 0; }
+.plan-dot {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #f97316;
+  color: #fff;
+  font-weight: 700;
+  font-size: 11px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+
 .map-card {
   height: 52vh;
   margin-bottom: 16px;

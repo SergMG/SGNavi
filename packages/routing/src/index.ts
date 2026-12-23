@@ -27,6 +27,29 @@ export function parseYandexRouteUrl(
   } catch {
     return null;
   }
+
+  if (u.protocol === 'yandexnavi:') {
+    const sp = u.searchParams;
+    const latFrom = sp.get('lat_from');
+    const lonFrom = sp.get('lon_from');
+    const latTo = sp.get('lat_to');
+    const lonTo = sp.get('lon_to');
+    if (!latFrom || !lonFrom || !latTo || !lonTo) return null;
+    const vias: string[] = [];
+    for (let i = 0; ; i++) {
+      const la = sp.get(`lat_via_${i}`);
+      const lo = sp.get(`lon_via_${i}`);
+      if (!la || !lo) break;
+      vias.push(`${la},${lo}`);
+    }
+    return {
+      from: `${latFrom},${lonFrom}`,
+      to: `${latTo},${lonTo}`,
+      via: vias,
+      url: u.toString(),
+    };
+  }
+
   if (!u.hostname.includes('yandex')) return null;
   const rtext = u.searchParams.get('rtext');
   if (!rtext) return null;
@@ -101,6 +124,15 @@ export class RoutingService {
   async remove(id: string): Promise<void> {
     this.routes = this.routes.filter((r) => r.id !== id);
     await this.persist();
+  }
+
+  async update(id: string, patch: Partial<Route>): Promise<Route | null> {
+    const idx = this.routes.findIndex((r) => r.id === id);
+    if (idx < 0) return null;
+    const next: Route = { ...this.routes[idx], ...patch, updatedAt: Date.now() };
+    this.routes = this.routes.map((r, i) => (i === idx ? next : r));
+    await this.persist();
+    return next;
   }
 
   private async persist(): Promise<void> {

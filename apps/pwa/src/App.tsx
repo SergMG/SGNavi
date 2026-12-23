@@ -3,7 +3,7 @@ import { bootstrap } from './bootstrap';
 import type { BootResult } from './bootstrap';
 import { GeolocationEvents, GEOLOCATION_SERVICE } from '@maps/geolocation';
 import type { GeoPosition, GeolocationStatus } from '@maps/geolocation';
-import { MAPS_SERVICE, buildSiteUrl } from '@maps/maps';
+import { MAPS_SERVICE, buildNavigatorUrl, buildRouteUrl, buildSiteUrl } from '@maps/maps';
 import type { MapsService } from '@maps/maps';
 import { FUEL_TYPES } from '@maps/fuel-types';
 import { STATIONS_SERVICE, StationsEvents } from '@maps/stations';
@@ -76,6 +76,14 @@ function humanizeError(e: unknown): string {
   return msg || 'Неизвестная ошибка';
 }
 
+interface PlanPoint {
+  step: number;
+  latitude: number;
+  longitude: number;
+  distance: number;
+  time: number;
+}
+
 export function App() {
   const online = useOnline();
   const [boot, setBoot] = useState<BootResult | null>(null);
@@ -102,6 +110,7 @@ export function App() {
   const [segRadiusKm, setSegRadiusKm] = useState('2');
   const [planStep, setPlanStep] = useState(0);
   const [planInfo, setPlanInfo] = useState<{ step: number; distance: number; time: number } | null>(null);
+  const [planPoints, setPlanPoints] = useState<PlanPoint[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -272,6 +281,17 @@ export function App() {
         setNearby(list);
         setPlanStep(step);
         setPlanInfo({ step, distance: along.distance, time: Math.min(targetTime, duration) });
+        setPlanPoints((prev) => {
+          const kept = prev.filter((p) => p.step < step);
+          kept.push({
+            step,
+            latitude: along.point.latitude,
+            longitude: along.point.longitude,
+            distance: along.distance,
+            time: Math.min(targetTime, duration),
+          });
+          return kept;
+        });
       } catch (e) {
         setError(humanizeError(e));
       } finally {
@@ -290,6 +310,76 @@ export function App() {
       segRadiusKm,
     ],
   );
+
+  const computeAllPlanPoints = useCallback(() => {
+    if (variants.length === 0) {
+      setError('Сначала постройте маршрут');
+      return;
+    }
+    const v = variants[Math.min(variantIndex, variants.length - 1)];
+    const value = Number(String(segValue).replace(',', '.'));
+    if (!Number.isFinite(value) || value <= 0) {
+      setError('Укажите положительный параметр отрезка');
+      return;
+    }
+    const total = v.distance;
+    const dur = v.duration;
+    let count: number;
+    if (segMode === 'km') {
+      count = Math.floor(total / (value * 1000));
+    } else {
+      if (!(dur > 0)) {
+        setError('Для расчёта по времени нужна длительность маршрута — она не получена');
+        return;
+      }
+      count = Math.floor(dur / (value * 3600));
+    }
+    const pts: PlanPoint[] = [];
+    for (let step = 1; step <= count; step++) {
+      const targetDist = segMode === 'km' ? value * 1000 * step : total * ((value * 3600 * step) / dur);
+      if (targetDist >= total - 1) break;
+      const along = pointAtDistance(v.geometry, targetDist);
+      if (!along) continue;
+      pts.push({
+        step,
+        latitude: along.point.latitude,
+        longitude: along.point.longitude,
+        distance: along.distance,
+        time: dur * (targetDist / total),
+      });
+    }
+    setPlanPoints(pts);
+    setError(null);
+  }, [variants, variantIndex, segMode, segValue]);
+
+  const applyPlanToRoute = useCallback(async () => {
+    if (!boot || !shownRouteId || planPoints.length === 0) return;
+    const svc = boot.ctx.services.get<RoutingService>(ROUTING_SERVICE);
+    const route = routes.find((r) => r.id === shownRouteId);
+    if (!svc || !route) return;
+    const via = planPoints.map((p) => `${p.latitude.toFixed(6)},${p.longitude.toFixed(6)}`);
+    await svc.update(shownRouteId, {
+      via,
+      url: buildRouteUrl(route.from, route.to, via),
+    });
+    setError(null);
+  }, [boot, shownRouteId, planPoints, routes]);
+
+  const openInNavigator = useCallback(() => {
+    if (variants.length === 0) {
+      setError('Сначала постройте маршрут');
+      return;
+    }
+    const v = variants[Math.min(variantIndex, variants.length - 1)];
+    if (!v || v.geometry.length < 2) {
+      setError('Сначала постройте маршрут');
+      return;
+    }
+    const from = v.geometry[0];
+    const to = v.geometry[v.geometry.length - 1];
+    const via = planPoints.map((p) => ({ latitude: p.latitude, longitude: p.longitude }));
+    window.location.href = buildNavigatorUrl(from, to, via);
+  }, [variants, variantIndex, planPoints]);
 
   const toggleStation = useCallback(
     (s: StationData) => {
@@ -441,6 +531,7 @@ export function App() {
                   places={places}
                   nearby={visibleNearby}
                   focus={focusPoint}
+                  planPoints={planPoints}
                   onSelectVariant={setVariantIndex}
                 />
                 <button type="button" className="map-back" onClick={() => setShownRouteId(null)}>
@@ -534,6 +625,7 @@ export function App() {
                   if (e.target.value) setShownRouteId(e.target.value);
                   setPlanStep(0);
                   setPlanInfo(null);
+                  setPlanPoints([]);
                 }}
               >
                 <option value="">— выберите маршрут —</option>
@@ -589,6 +681,12 @@ export function App() {
               </p>
             )}
 
+            {planPoints.length > 0 && (
+
+              <p className="muted">Контрольных точек на маршруте: {planPoints.length}</p>
+
+            )}
+
             <div className="actions">
               <button
                 type="button"
@@ -612,9 +710,28 @@ export function App() {
                     onClick={() => {
                       setPlanStep(0);
                       setPlanInfo(null);
+                      setPlanPoints([]);
                     }}
                   >
                     С начала
+                  </button>
+                </>
+              )}
+              {variants.length > 0 && (
+                <>
+                  <button type="button" className="mini" onClick={computeAllPlanPoints}>
+                    Разбить весь маршрут
+                  </button>
+                  <button
+                    type="button"
+                    className="mini"
+                    onClick={() => void applyPlanToRoute()}
+                    disabled={planPoints.length === 0}
+                  >
+                    Точки → промежуточные
+                  </button>
+                  <button type="button" className="mini" onClick={openInNavigator}>
+                    Открыть в Навигаторе
                   </button>
                 </>
               )}
@@ -684,6 +801,9 @@ export function App() {
             onShowRoute={(id) => {
               setShownRouteId(id);
               setSelectedRouteId(id);
+              setPlanStep(0);
+              setPlanInfo(null);
+              setPlanPoints([]);
             }}
           />
         </>

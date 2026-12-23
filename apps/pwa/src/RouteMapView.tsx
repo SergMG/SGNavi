@@ -19,6 +19,7 @@ interface Props {
   places: Place[];
   nearby: StationData[];
   focus: { latitude: number; longitude: number } | null;
+  planPoints: { step: number; latitude: number; longitude: number }[];
   onSelectVariant: (index: number) => void;
 }
 
@@ -34,6 +35,7 @@ export function RouteMapView({
   places,
   nearby,
   focus,
+  planPoints,
   onSelectVariant,
 }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -137,6 +139,17 @@ export function RouteMapView({
           .addTo(layer)
           .bindTooltip(`★ ${pl.name}`);
       }
+      for (const pp of planPoints) {
+        const icon = L.divIcon({
+          className: 'plan-div-icon',
+          html: `<div class="plan-dot">${pp.step}</div>`,
+          iconSize: [22, 22],
+          iconAnchor: [11, 11],
+        });
+        L.marker([pp.latitude, pp.longitude], { icon })
+          .addTo(layer)
+          .bindTooltip(`Контрольная точка ${pp.step}`);
+      }
 
       map.fitBounds(L.latLngBounds(latlngs), { padding: [24, 24] });
     }
@@ -154,7 +167,7 @@ export function RouteMapView({
         .addTo(layer)
         .bindTooltip('Я');
     }
-  }, [variants, variantIndex, places, nearby]);
+  }, [variants, variantIndex, places, nearby, planPoints]);
 
   // Live position updates + follow mode
   useEffect(() => {
