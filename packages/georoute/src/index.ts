@@ -204,6 +204,61 @@ export function formatDuration(seconds: number): string {
   return `${h} ч ${min % 60} мин`;
 }
 
+export interface RouteProgress {
+  total: number; // meters
+  distanceFromStart: number; // meters along the route
+  remaining: number; // meters
+  percent: number; // 0..100
+  offRouteMeters: number; // distance to the nearest point of the route
+  snapped: Point; // nearest point on the route
+}
+
+export function routeProgress(point: Point, polyline: Point[]): RouteProgress | null {
+  if (polyline.length < 2) return null;
+
+  const cum: number[] = [0];
+  let total = 0;
+  for (let i = 1; i < polyline.length; i++) {
+    total += distanceMeters(polyline[i - 1], polyline[i]);
+    cum.push(total);
+  }
+  if (total <= 0) return null;
+
+  let bestDist = Infinity;
+  let bestAlong = 0;
+  let snapped: Point = polyline[0];
+
+  for (let i = 0; i < polyline.length - 1; i++) {
+    const a = polyline[i];
+    const b = polyline[i + 1];
+    const dx = b.longitude - a.longitude;
+    const dy = b.latitude - a.latitude;
+    const len2 = dx * dx + dy * dy;
+    let t = 0;
+    if (len2 > 0) {
+      t = ((point.longitude - a.longitude) * dx + (point.latitude - a.latitude) * dy) / len2;
+      t = Math.max(0, Math.min(1, t));
+    }
+    const proj = { latitude: a.latitude + t * dy, longitude: a.longitude + t * dx };
+    const d = distanceMeters(point, proj);
+    if (d < bestDist) {
+      bestDist = d;
+      bestAlong = cum[i] + t * distanceMeters(a, b);
+      snapped = proj;
+    }
+  }
+
+  const remaining = Math.max(0, total - bestAlong);
+  return {
+    total,
+    distanceFromStart: bestAlong,
+    remaining,
+    percent: Math.min(100, Math.max(0, (bestAlong / total) * 100)),
+    offRouteMeters: bestDist,
+    snapped,
+  };
+}
+
 export function distanceMeters(a: Point, b: Point): number {
   const R = 6371000;
   const toRad = (d: number) => (d * Math.PI) / 180;

@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import type { GeoPosition } from '@maps/geolocation';
@@ -6,7 +6,7 @@ import type { Station } from '@maps/stations';
 import type { Place } from '@maps/places';
 import type { StationData } from '@maps/fuel-source-osm';
 import type { RouteVariant } from '@maps/georoute';
-import { formatDistance, formatDuration } from '@maps/georoute';
+import { formatDistance, formatDuration, routeProgress } from '@maps/georoute';
 
 interface Props {
   variants: RouteVariant[];
@@ -38,10 +38,13 @@ export function RouteMapView({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
+  const liveMarkerRef = useRef<L.CircleMarker | null>(null);
   const posRef = useRef<GeoPosition | null>(pos);
   const stationsRef = useRef<Station[]>(stations);
   posRef.current = pos;
   stationsRef.current = stations;
+
+  const [follow, setFollow] = useState(false);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -60,46 +63,88 @@ export function RouteMapView({
       map.remove();
       mapRef.current = null;
       layerRef.current = null;
+      liveMarkerRef.current = null;
     };
   }, []);
 
+  // Route + static markers
   useEffect(() => {
     const map = mapRef.current;
     const layer = layerRef.current;
     if (!map || !layer) return;
     layer.clearLayers();
+    liveMarkerRef.current = null;
 
     const v = variants[variantIndex];
-    if (!v || v.geometry.length < 2) return;
+    if (v && v.geometry.length >= 2) {
+      const latlngs = v.geometry.map((p) => [p.latitude, p.longitude] as [number, number]);
+      L.polyline(latlngs, { color: '#2f7ef7', weight: 5, opacity: 0.9 }).addTo(layer);
 
-    const latlngs = v.geometry.map((p) => [p.latitude, p.longitude] as [number, number]);
-    L.polyline(latlngs, { color: '#2f7ef7', weight: 5, opacity: 0.9 }).addTo(layer);
+      const start = v.geometry[0];
+      const end = v.geometry[v.geometry.length - 1];
+      L.circleMarker([start.latitude, start.longitude], {
+        radius: 7,
+        color: '#fff',
+        weight: 2,
+        fillColor: '#16a34a',
+        fillOpacity: 1,
+      })
+        .addTo(layer)
+        .bindTooltip('Старт');
+      L.circleMarker([end.latitude, end.longitude], {
+        radius: 7,
+        color: '#fff',
+        weight: 2,
+        fillColor: '#dc2626',
+        fillOpacity: 1,
+      })
+        .addTo(layer)
+        .bindTooltip('Финиш');
 
-    const start = v.geometry[0];
-    const end = v.geometry[v.geometry.length - 1];
-    L.circleMarker([start.latitude, start.longitude], {
-      radius: 7,
-      color: '#fff',
-      weight: 2,
-      fillColor: '#16a34a',
-      fillOpacity: 1,
-    })
-      .addTo(layer)
-      .bindTooltip('Старт');
-    L.circleMarker([end.latitude, end.longitude], {
-      radius: 7,
-      color: '#fff',
-      weight: 2,
-      fillColor: '#dc2626',
-      fillOpacity: 1,
-    })
-      .addTo(layer)
-      .bindTooltip('Финиш');
+      const savedIds = new Set(stationsRef.current.map((s) => s.id));
+      for (const s of stationsRef.current) {
+        L.circleMarker([s.latitude, s.longitude], {
+          radius: 6,
+          color: '#fff',
+          weight: 2,
+          fillColor: '#ef4444',
+          fillOpacity: 1,
+        })
+          .addTo(layer)
+          .bindTooltip(s.name);
+      }
+      for (const n of nearby) {
+        if (savedIds.has(n.id)) continue;
+        L.circleMarker([n.latitude, n.longitude], {
+          radius: 5,
+          color: '#7a5b00',
+          weight: 1,
+          fillColor: '#facc15',
+          fillOpacity: 1,
+        })
+          .addTo(layer)
+          .bindTooltip(n.name);
+      }
+      for (const pl of places) {
+        L.circleMarker([pl.latitude, pl.longitude], {
+          radius: 6,
+          color: '#ffffff',
+          weight: 2,
+          fillColor: '#16a34a',
+          fillOpacity: 1,
+        })
+          .addTo(layer)
+          .bindTooltip(`★ ${pl.name}`);
+      }
 
-    const cur = posRef.current;
-    if (cur) {
-      L.circleMarker([cur.latitude, cur.longitude], {
-        radius: 6,
+      map.fitBounds(L.latLngBounds(latlngs), { padding: [24, 24] });
+    }
+
+    // live position marker (blue)
+    const p = posRef.current;
+    if (p) {
+      liveMarkerRef.current = L.circleMarker([p.latitude, p.longitude], {
+        radius: 7,
         color: '#fff',
         weight: 2,
         fillColor: '#2563eb',
@@ -108,73 +153,97 @@ export function RouteMapView({
         .addTo(layer)
         .bindTooltip('Я');
     }
-
-    const savedIds = new Set(stationsRef.current.map((s) => s.id));
-    for (const s of stationsRef.current) {
-      L.circleMarker([s.latitude, s.longitude], {
-        radius: 6,
-        color: '#fff',
-        weight: 2,
-        fillColor: '#ef4444',
-        fillOpacity: 1,
-      })
-        .addTo(layer)
-        .bindTooltip(s.name);
-    }
-    for (const n of nearby) {
-      if (savedIds.has(n.id)) continue;
-      L.circleMarker([n.latitude, n.longitude], {
-        radius: 5,
-        color: '#7a5b00',
-        weight: 1,
-        fillColor: '#facc15',
-        fillOpacity: 1,
-      })
-        .addTo(layer)
-        .bindTooltip(n.name);
-    }
-    for (const pl of places) {
-      L.circleMarker([pl.latitude, pl.longitude], {
-        radius: 6,
-        color: '#ffffff',
-        weight: 2,
-        fillColor: '#16a34a',
-        fillOpacity: 1,
-      })
-        .addTo(layer)
-        .bindTooltip(`★ ${pl.name}`);
-    }
-
-    map.fitBounds(L.latLngBounds(latlngs), { padding: [24, 24] });
   }, [variants, variantIndex, places, nearby]);
 
+  // Live position updates + follow mode
+  useEffect(() => {
+    const map = mapRef.current;
+    const layer = layerRef.current;
+    if (!map || !layer) return;
+    if (!pos) {
+      if (liveMarkerRef.current) {
+        layer.removeLayer(liveMarkerRef.current);
+        liveMarkerRef.current = null;
+      }
+      return;
+    }
+    if (liveMarkerRef.current) {
+      liveMarkerRef.current.setLatLng([pos.latitude, pos.longitude]);
+    } else {
+      liveMarkerRef.current = L.circleMarker([pos.latitude, pos.longitude], {
+        radius: 7,
+        color: '#fff',
+        weight: 2,
+        fillColor: '#2563eb',
+        fillOpacity: 1,
+      })
+        .addTo(layer)
+        .bindTooltip('Я');
+    }
+    if (follow) {
+      map.setView([pos.latitude, pos.longitude], Math.max(map.getZoom(), 15));
+    }
+  }, [pos, follow]);
+
+  // Focus from list («На карте»)
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !focus) return;
     map.setView([focus.latitude, focus.longitude], Math.max(map.getZoom(), 15));
   }, [focus]);
 
+  const variant = variants[variantIndex];
+  const progress = useMemo(
+    () => (variant && pos ? routeProgress(pos, variant.geometry) : null),
+    [variant, pos],
+  );
+  const offRoute = !!progress && progress.offRouteMeters > 150;
+  const etaSeconds =
+    variant && progress && progress.total > 0
+      ? variant.duration * (progress.remaining / progress.total)
+      : 0;
+
   return (
     <div className="route-map-wrap">
       <div className="route-map" ref={containerRef} />
       {status === 'loading' && <div className="route-map-note">Строим маршрут…</div>}
       {status === 'error' && <div className="route-map-note err">{message}</div>}
-      {variants.length > 1 && (
-        <div className="route-variants">
-          {variants.map((v, i) => (
+      <div className="route-overlay-bottom">
+        {progress && (
+          <div className={`route-progress ${offRoute ? 'route-progress-off' : ''}`}>
+            <span>
+              {offRoute
+                ? `Вы в ${Math.round(progress.offRouteMeters)} м от маршрута`
+                : `По маршруту · осталось ${formatDistance(progress.remaining)}${
+                    etaSeconds > 0 ? ` · ~${formatDuration(etaSeconds)}` : ''
+                  } · ${Math.round(progress.percent)}%`}
+            </span>
             <button
-              key={i}
               type="button"
-              className={`variant-chip ${i === variantIndex ? 'variant-chip-on' : ''}`}
-              onClick={() => onSelectVariant(i)}
+              className={`mini ${follow ? 'follow-on' : ''}`}
+              onClick={() => setFollow((f) => !f)}
             >
-              Вариант {i + 1}
-              {v.distance > 0 ? ` · ${formatDistance(v.distance)}` : ''}
-              {v.duration > 0 ? ` · ${formatDuration(v.duration)}` : ''}
+              {follow ? 'Следовать: вкл' : 'Следовать'}
             </button>
-          ))}
-        </div>
-      )}
+          </div>
+        )}
+        {variants.length > 1 && (
+          <div className="route-variants">
+            {variants.map((v, i) => (
+              <button
+                key={i}
+                type="button"
+                className={`variant-chip ${i === variantIndex ? 'variant-chip-on' : ''}`}
+                onClick={() => onSelectVariant(i)}
+              >
+                Вариант {i + 1}
+                {v.distance > 0 ? ` · ${formatDistance(v.distance)}` : ''}
+                {v.duration > 0 ? ` · ${formatDuration(v.duration)}` : ''}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
