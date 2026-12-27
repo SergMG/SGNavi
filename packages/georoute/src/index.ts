@@ -92,11 +92,19 @@ interface ValhallaResponse {
 
 async function fetchValhallaVariants(from: Point, to: Point, via: Point[]): Promise<RouteVariant[]> {
   const locations = [from, ...via, to].map((p) => ({ lat: p.latitude, lon: p.longitude }));
-  const res = await fetch('https://valhalla1.openstreetmap.de/route', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-    body: JSON.stringify({ locations, costing: 'auto', alternates: 3, units: 'kilometers' }),
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  let res: Response;
+  try {
+    res = await fetch('https://valhalla1.openstreetmap.de/route', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ locations, costing: 'auto', alternates: 3, units: 'kilometers' }),
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
   if (!res.ok) throw new Error(`Valhalla HTTP ${res.status}`);
 
   let json: ValhallaResponse;
@@ -140,33 +148,48 @@ interface OsrmRoute {
   duration?: number;
 }
 
+const OSRM_BASES = [
+  'https://router.project-osrm.org/route/v1/driving',
+  'https://routing.openstreetmap.de/routed-car/route/v1/driving',
+];
+
 async function fetchOsrmVariants(from: Point, to: Point, via: Point[]): Promise<RouteVariant[]> {
   const pts = [from, ...via, to].map((p) => `${p.longitude},${p.latitude}`).join(';');
-  const url =
-    `https://router.project-osrm.org/route/v1/driving/${pts}` +
-    `?overview=full&geometries=geojson&alternatives=3`;
-  const res = await fetch(url, { headers: { Accept: 'application/json' } });
-  if (!res.ok) throw new Error(`OSRM HTTP ${res.status}`);
-  let json: { code?: string; routes?: OsrmRoute[] };
-  try {
-    json = JSON.parse(await res.text()) as { code?: string; routes?: OsrmRoute[] };
-  } catch {
-    throw new Error('OSRM вернул некорректный ответ');
-  }
-  if (json.code !== 'Ok' || !json.routes?.length) throw new Error('Маршрут не найден');
+  let lastError: unknown = null;
+  for (const base of OSRM_BASES) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const url = `${base}/${pts}?overview=full&geometries=geojson&alternatives=3`;
+      const res = await fetch(url, { headers: { Accept: 'application/json' }, signal: controller.signal });
+      if (!res.ok) throw new Error(`OSRM HTTP ${res.status}`);
+      let json: { code?: string; routes?: OsrmRoute[] };
+      try {
+        json = JSON.parse(await res.text()) as { code?: string; routes?: OsrmRoute[] };
+      } catch {
+        throw new Error('OSRM вернул некорректный ответ');
+      }
+      if (json.code !== 'Ok' || !json.routes?.length) throw new Error('Маршрут не найден');
 
-  const variants: RouteVariant[] = [];
-  for (const r of json.routes) {
-    const coords = r.geometry?.coordinates;
-    if (!coords || coords.length < 2) continue;
-    variants.push({
-      geometry: coords.map(([lon, lat]) => ({ latitude: lat, longitude: lon })),
-      distance: r.distance ?? 0,
-      duration: r.duration ?? 0,
-    });
+      const variants: RouteVariant[] = [];
+      for (const r of json.routes) {
+        const coords = r.geometry?.coordinates;
+        if (!coords || coords.length < 2) continue;
+        variants.push({
+          geometry: coords.map(([lon, lat]) => ({ latitude: lat, longitude: lon })),
+          distance: r.distance ?? 0,
+          duration: r.duration ?? 0,
+        });
+      }
+      if (variants.length === 0) throw new Error('Маршрут не найден');
+      return variants;
+    } catch (e) {
+      lastError = e;
+    } finally {
+      clearTimeout(timer);
+    }
   }
-  if (variants.length === 0) throw new Error('Маршрут не найден');
-  return variants;
+  throw lastError instanceof Error ? lastError : new Error('OSRM недоступен');
 }
 
 export async function fetchRouteVariants(

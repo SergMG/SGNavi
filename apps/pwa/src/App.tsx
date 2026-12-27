@@ -76,6 +76,8 @@ interface PlanPoint {
   time: number;
 }
 
+const variantsCache = new Map<string, RouteVariant[]>();
+
 export function App() {
   const online = useOnline();
   const [standalone] = useState(
@@ -238,6 +240,19 @@ export function App() {
   ].sort();
   const shownRoute = routes.find((r) => r.id === shownRouteId) ?? null;
 
+  const routeKey = useMemo(() => {
+    if (!shownRoute) return '';
+    return [
+      shownRoute.id,
+      shownRoute.from,
+      shownRoute.to,
+      (shownRoute.via ?? []).join('~'),
+      shownRoute.geometry ? 'g' : '',
+      shownRoute.distance ?? '',
+      shownRoute.duration ?? '',
+    ].join('|');
+  }, [shownRoute]);
+
   const focusOnStation = useCallback(
     (s: { latitude: number; longitude: number }) => {
       if (!shownRoute) return;
@@ -256,6 +271,16 @@ export function App() {
       setVariantsError('');
       return;
     }
+
+    const cached = variantsCache.get(routeKey);
+    if (cached) {
+      setVariants(cached);
+      setVariantIndex(0);
+      setVariantsStatus('ready');
+      setVariantsError('');
+      return;
+    }
+
     setVariantsStatus('loading');
     setVariantsError('');
     setVariants([]);
@@ -267,9 +292,11 @@ export function App() {
           let distance = shownRoute.distance ?? 0;
           if (!distance) distance = polylineLengthMeters(geom);
           if (!cancelled) {
-            setVariants([
+            const gpxVariants: RouteVariant[] = [
               { geometry: geom, distance, duration: shownRoute.duration ?? 0 },
-            ]);
+            ];
+            variantsCache.set(routeKey, gpxVariants);
+            setVariants(gpxVariants);
             setVariantIndex(0);
             setVariantsStatus('ready');
           }
@@ -286,6 +313,7 @@ export function App() {
         }
         const list = await fetchRouteVariants(from, to, viaPoints);
         if (cancelled) return;
+        variantsCache.set(routeKey, list);
         setVariants(list);
         setVariantIndex(0);
         setVariantsStatus('ready');
@@ -299,7 +327,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [shownRoute]);
+  }, [routeKey]);
 
   return (
     <main className={standalone ? 'shell' : 'shell site'}>
