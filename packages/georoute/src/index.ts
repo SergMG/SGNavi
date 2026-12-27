@@ -286,6 +286,54 @@ export function pointAtDistance(polyline: Point[], distance: number): AlongRoute
   return { point: polyline[polyline.length - 1], distance: acc };
 }
 
+export interface GpxTrack {
+  points: Point[];
+  duration?: number; // seconds, if <time> is present in trkpt
+}
+
+export function polylineLengthMeters(polyline: Point[]): number {
+  let d = 0;
+  for (let i = 1; i < polyline.length; i++) d += distanceMeters(polyline[i - 1], polyline[i]);
+  return d;
+}
+
+export function parseGpxTrack(gpxText: string): GpxTrack | null {
+  if (typeof DOMParser === 'undefined') return null;
+  const doc = new DOMParser().parseFromString(gpxText, 'application/xml');
+  if (doc.getElementsByTagName('parsererror').length > 0) return null;
+
+  const collect = (localName: string): Element[] => {
+    let list = Array.from(doc.getElementsByTagNameNS('*', localName));
+    if (list.length === 0) list = Array.from(doc.getElementsByTagName(localName));
+    return list;
+  };
+
+  let nodes = collect('trkpt');
+  if (nodes.length < 2) nodes = collect('rtept');
+  if (nodes.length < 2) nodes = collect('wpt');
+  if (nodes.length < 2) return null;
+
+  const points: Point[] = [];
+  let tStart: number | null = null;
+  let tEnd: number | null = null;
+  for (const n of nodes) {
+    const lat = Number(n.getAttribute('lat'));
+    const lon = Number(n.getAttribute('lon'));
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    points.push({ latitude: lat, longitude: lon });
+    const timeEl = n.getElementsByTagName('time')[0];
+    const t = timeEl?.textContent ? Date.parse(timeEl.textContent) : NaN;
+    if (Number.isFinite(t)) {
+      if (tStart === null) tStart = t;
+      tEnd = t;
+    }
+  }
+  if (points.length < 2) return null;
+  let duration: number | undefined;
+  if (tStart !== null && tEnd !== null && tEnd > tStart) duration = (tEnd - tStart) / 1000;
+  return { points, duration };
+}
+
 export function distanceMeters(a: Point, b: Point): number {
   const R = 6371000;
   const toRad = (d: number) => (d * Math.PI) / 180;

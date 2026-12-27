@@ -7,6 +7,9 @@ export interface Route {
   from: string;
   to: string;
   via?: string[];
+  geometry?: { latitude: number; longitude: number }[];
+  distance?: number;
+  duration?: number;
   url: string;
   createdAt: number;
   updatedAt: number;
@@ -113,6 +116,33 @@ export class RoutingService {
       to: parsed.to,
       via: via.length > 0 ? via : undefined,
       url: parsed.url,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    this.routes.unshift(route);
+    await this.persist();
+    return route;
+  }
+
+  async importGeometry(input: {
+    name?: string;
+    geometry: { latitude: number; longitude: number }[];
+    distance: number;
+    duration?: number;
+  }): Promise<Route> {
+    const first = input.geometry[0];
+    const last = input.geometry[input.geometry.length - 1];
+    const from = `${first.latitude.toFixed(6)},${first.longitude.toFixed(6)}`;
+    const to = `${last.latitude.toFixed(6)},${last.longitude.toFixed(6)}`;
+    const route: Route = {
+      id: makeId(),
+      name: input.name?.trim() || 'GPX-маршрут',
+      from,
+      to,
+      geometry: input.geometry,
+      distance: input.distance,
+      duration: input.duration,
+      url: buildRouteUrl(from, to),
       createdAt: Date.now(),
       updatedAt: Date.now(),
     };

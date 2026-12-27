@@ -14,7 +14,7 @@ import { ROUTING_SERVICE, RoutingEvents } from '@maps/routing';
 import type { RoutingService, Route } from '@maps/routing';
 import { FuelPollingEvents } from '@maps/fuel-polling';
 import type { PollResult } from '@maps/fuel-polling';
-import { fetchRouteVariants, resolvePoint } from '@maps/georoute';
+import { fetchRouteVariants, polylineLengthMeters, resolvePoint } from '@maps/georoute';
 import type { Point, RouteVariant } from '@maps/georoute';
 import { PLACES_SERVICE, PlacesEvents } from '@maps/places';
 import type { PlacesService, Place } from '@maps/places';
@@ -270,6 +270,19 @@ export function App() {
     setVariantIndex(0);
     (async () => {
       try {
+        if (shownRoute.geometry && shownRoute.geometry.length >= 2) {
+          const geom = shownRoute.geometry;
+          let distance = shownRoute.distance ?? 0;
+          if (!distance) distance = polylineLengthMeters(geom);
+          if (!cancelled) {
+            setVariants([
+              { geometry: geom, distance, duration: shownRoute.duration ?? 0 },
+            ]);
+            setVariantIndex(0);
+            setVariantsStatus('ready');
+          }
+          return;
+        }
         const from = await resolvePoint(shownRoute.from);
         const to = await resolvePoint(shownRoute.to);
         if (!from || !to) throw new Error('Не удалось определить координаты маршрута');
