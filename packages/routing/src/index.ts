@@ -10,6 +10,9 @@ export interface Route {
   geometry?: { latitude: number; longitude: number }[];
   distance?: number;
   duration?: number;
+  fromLabel?: string;
+  toLabel?: string;
+  viaLabels?: string[];
   url: string;
   createdAt: number;
   updatedAt: number;

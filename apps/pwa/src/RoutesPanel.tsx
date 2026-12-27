@@ -5,7 +5,7 @@ import type { RoutingService, Route } from '@maps/routing';
 import type { GeoPosition } from '@maps/geolocation';
 import { PLACES_SERVICE, PlacesEvents } from '@maps/places';
 import type { PlacesService, Place } from '@maps/places';
-import { parseGpxTrack, polylineLengthMeters } from '@maps/georoute';
+import { parseCoordinates, parseGpxTrack, polylineLengthMeters, reverseGeocode } from '@maps/georoute';
 import type { BootResult } from './bootstrap';
 
 export function RoutesPanel({
@@ -42,6 +42,26 @@ export function RoutesPanel({
       setImportUrl('');
       setMsg(`Импортирован маршрут «${route.name}»`);
       onShowRoute(route.id);
+      void (async () => {
+        try {
+          const pts = [route.from, ...(route.via ?? []), route.to];
+          const labels: (string | null)[] = [];
+          for (const p of pts) {
+            const c = parseCoordinates(p);
+            labels.push(c ? await reverseGeocode(c) : p);
+          }
+          const fromLabel = labels[0] ?? undefined;
+          const toLabel = labels[labels.length - 1] ?? undefined;
+          const viaLabels = labels.slice(1, -1).map((x) => x ?? '');
+          await svc.update(route.id, {
+            fromLabel,
+            toLabel,
+            viaLabels: viaLabels.length ? viaLabels : undefined,
+          });
+        } catch {
+          // не критично
+        }
+      })();
     } else {
       setMsg('Не удалось распознать ссылку Яндекс.Карт / Навигатора');
     }
@@ -68,6 +88,20 @@ export function RoutesPanel({
         });
         setMsg(`Импортирован GPX-трек «${route.name}» · ${Math.round(distance / 1000)} км · точек: ${track.points.length}`);
         onShowRoute(route.id);
+        void (async () => {
+          try {
+            const [fromLabel, toLabel] = await Promise.all([
+              reverseGeocode(track.points[0]),
+              reverseGeocode(track.points[track.points.length - 1]),
+            ]);
+            await svc.update(route.id, {
+              fromLabel: fromLabel ?? undefined,
+              toLabel: toLabel ?? undefined,
+            });
+          } catch {
+            // некритично
+          }
+        })();
       } catch (err) {
         setMsg('Ошибка чтения GPX: ' + (err instanceof Error ? err.message : String(err)));
       }
@@ -162,8 +196,12 @@ export function RoutesPanel({
                     <div className="station-name">{r.name}</div>
                     <div className="muted">
                       {r.geometry && r.distance
-                        ? `${(r.distance / 1000).toFixed(1)} км · GPX-трек`
-                        : `${r.from}${r.via && r.via.length > 0 ? ` → ${r.via.join(' → ')}` : ''} → ${r.to}`}
+                        ? `${r.fromLabel ?? r.from} → ${r.toLabel ?? r.to} · ${(r.distance / 1000).toFixed(1)} км`
+                        : `${r.fromLabel ?? r.from}${
+                            r.via && r.via.length > 0
+                              ? ` → ${r.via.map((v, i) => r.viaLabels?.[i] || v).join(' → ')}`
+                              : ''
+                          } → ${r.toLabel ?? r.to}`}
                     </div>
                   </div>
                   <div className="row">

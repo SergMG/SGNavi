@@ -334,6 +334,35 @@ export function parseGpxTrack(gpxText: string): GpxTrack | null {
   return { points, duration };
 }
 
+// Обратное геокодирование координат в человекочитаемое название (адрес / объект).
+export async function reverseGeocode(point: Point): Promise<string | null> {
+  try {
+    const url = `https://photon.komoot.io/reverse?lat=${point.latitude}&lon=${point.longitude}&limit=1`;
+    const res = await fetch(url, { headers: { Accept: 'application/json' } });
+    if (!res.ok) return null;
+    const json = JSON.parse(await res.text()) as {
+      features?: Array<{ properties?: Record<string, unknown> }>;
+    };
+    const p = json.features?.[0]?.properties;
+    if (!p) return null;
+    const parts: string[] = [];
+    const add = (v: unknown) => {
+      const t = typeof v === 'string' ? v.trim() : '';
+      if (t && !parts.includes(t)) parts.push(t);
+    };
+    add(p.name);
+    const street = typeof p.street === 'string' ? p.street.trim() : '';
+    const house = typeof p.housenumber === 'string' ? p.housenumber.trim() : '';
+    if (street) add(house ? `${street}, ${house}` : street);
+    add(p.district);
+    add(p.city ?? p.town ?? p.village ?? p.municipality);
+    add(p.state);
+    return parts.length > 0 ? parts.join(', ') : null;
+  } catch {
+    return null;
+  }
+}
+
 export function distanceMeters(a: Point, b: Point): number {
   const R = 6371000;
   const toRad = (d: number) => (d * Math.PI) / 180;

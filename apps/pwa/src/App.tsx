@@ -3,8 +3,7 @@ import { bootstrap } from './bootstrap';
 import type { BootResult } from './bootstrap';
 import { GeolocationEvents, GEOLOCATION_SERVICE } from '@maps/geolocation';
 import type { GeoPosition, GeolocationStatus } from '@maps/geolocation';
-import { MAPS_SERVICE, buildSiteUrl } from '@maps/maps';
-import type { MapsService } from '@maps/maps';
+import { buildSiteUrl } from '@maps/maps';
 import { FUEL_TYPES } from '@maps/fuel-types';
 import { STATIONS_SERVICE, StationsEvents } from '@maps/stations';
 import type { StationsService, Station } from '@maps/stations';
@@ -18,7 +17,6 @@ import { fetchRouteVariants, polylineLengthMeters, resolvePoint } from '@maps/ge
 import type { Point, RouteVariant } from '@maps/georoute';
 import { PLACES_SERVICE, PlacesEvents } from '@maps/places';
 import type { PlacesService, Place } from '@maps/places';
-import { MapView } from './MapView';
 import { RoutesPanel } from './RoutesPanel';
 import { RouteMapView } from './RouteMapView';
 import { TripPanel } from './TripPanel';
@@ -80,6 +78,11 @@ interface PlanPoint {
 
 export function App() {
   const online = useOnline();
+  const [standalone] = useState(
+    () =>
+      window.matchMedia('(display-mode: standalone)').matches ||
+      (navigator as unknown as { standalone?: boolean }).standalone === true,
+  );
   const [boot, setBoot] = useState<BootResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pos, setPos] = useState<GeoPosition | null>(null);
@@ -209,12 +212,6 @@ export function App() {
     [boot, hiddenBrands],
   );
 
-  const recenter = useCallback(() => {
-    if (!boot || !pos) return;
-    const maps = boot.ctx.services.get<MapsService>(MAPS_SERVICE);
-    maps?.recenter({ latitude: pos.latitude, longitude: pos.longitude, zoom: 15 });
-  }, [boot, pos]);
-
   const openFullMaps = useCallback(() => {
     const center = pos ? { latitude: pos.latitude, longitude: pos.longitude, zoom: 15 } : undefined;
     window.open(buildSiteUrl(center), '_blank', 'noopener,noreferrer');
@@ -243,16 +240,11 @@ export function App() {
 
   const focusOnStation = useCallback(
     (s: { latitude: number; longitude: number }) => {
-      if (!boot) return;
-      if (shownRoute) {
-        setFocusPoint({ latitude: s.latitude, longitude: s.longitude });
-      } else {
-        const maps = boot.ctx.services.get<MapsService>(MAPS_SERVICE);
-        maps?.recenter({ latitude: s.latitude, longitude: s.longitude, zoom: 15 });
-      }
+      if (!shownRoute) return;
+      setFocusPoint({ latitude: s.latitude, longitude: s.longitude });
       document.querySelector('.map-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     },
-    [boot, shownRoute],
+    [shownRoute],
   );
 
   useEffect(() => {
@@ -310,7 +302,7 @@ export function App() {
   }, [shownRoute]);
 
   return (
-    <main className="shell">
+    <main className={standalone ? 'shell' : 'shell site'}>
       <header>
         <h1>Карты + заправки</h1>
         <span className={`badge ${online ? 'online' : 'offline'}`}>
@@ -338,36 +330,6 @@ export function App() {
 
       {boot && (
         <>
-          <section className="map-card">
-            {shownRoute ? (
-              <>
-                <RouteMapView
-                  variants={variants}
-                  variantIndex={variantIndex}
-                  status={variantsStatus}
-                  message={variantsError}
-                  pos={pos}
-                  stations={visibleSelected}
-                  places={places}
-                  nearby={mapNearby}
-                  focus={focusPoint}
-                  planPoints={planPoints}
-                  onSelectVariant={setVariantIndex}
-                />
-                <button type="button" className="map-back" onClick={() => setShownRouteId(null)}>
-                  ← Карта Яндекса
-                </button>
-              </>
-            ) : (
-              <MapView
-                boot={boot}
-                stations={visibleSelected}
-                places={places}
-                nearby={mapNearby}
-              />
-            )}
-          </section>
-
           <section className="card">
             <h2>Местоположение</h2>
             <p className="status">{statusText(status)}</p>
@@ -380,9 +342,6 @@ export function App() {
               <p className="muted">Координаты пока не получены</p>
             )}
             <div className="actions">
-              <button type="button" onClick={recenter} disabled={!pos}>
-                Показать меня на карте
-              </button>
               <button type="button" onClick={openFullMaps}>
                 Открыть Яндекс.Карты
               </button>
@@ -518,8 +477,33 @@ export function App() {
             onShowRoute={(id) => {
               setShownRouteId(id);
               setSelectedRouteId(id);
+              window.setTimeout(
+                () => document.querySelector('.map-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+                150,
+              );
             }}
           />
+
+          {shownRoute && (
+            <section className="map-card">
+              <RouteMapView
+                variants={variants}
+                variantIndex={variantIndex}
+                status={variantsStatus}
+                message={variantsError}
+                pos={pos}
+                stations={visibleSelected}
+                places={places}
+                nearby={mapNearby}
+                focus={focusPoint}
+                planPoints={planPoints}
+                onSelectVariant={setVariantIndex}
+              />
+              <button type="button" className="map-back" onClick={() => setShownRouteId(null)}>
+                Скрыть карту
+              </button>
+            </section>
+          )}
 
           <TripPanel
             boot={boot}
