@@ -13,7 +13,7 @@ import { ROUTING_SERVICE, RoutingEvents } from '@maps/routing';
 import type { RoutingService, Route } from '@maps/routing';
 import { FuelPollingEvents } from '@maps/fuel-polling';
 import type { PollResult } from '@maps/fuel-polling';
-import { fetchRouteVariants, polylineLengthMeters, resolvePoint } from '@maps/georoute';
+import { fetchAllRouteVariants, polylineLengthMeters, resolvePoint } from '@maps/georoute';
 import type { Point, RouteVariant } from '@maps/georoute';
 import { PLACES_SERVICE, PlacesEvents } from '@maps/places';
 import type { PlacesService, Place } from '@maps/places';
@@ -311,11 +311,16 @@ export function App() {
           if (!p) throw new Error(`Не найдена точка: ${v}`);
           viaPoints.push(p);
         }
-        const list = await fetchRouteVariants(from, to, viaPoints);
+        const list = await fetchAllRouteVariants(from, to, viaPoints, (partial) => {
+          if (cancelled) return;
+          setVariants(partial);
+          setVariantIndex((prev) => (prev < partial.length ? prev : 0));
+          setVariantsStatus('ready');
+        });
         if (cancelled) return;
         variantsCache.set(routeKey, list);
         setVariants(list);
-        setVariantIndex(0);
+        setVariantIndex((prev) => (prev < list.length ? prev : 0));
         setVariantsStatus('ready');
       } catch (e) {
         if (!cancelled) {

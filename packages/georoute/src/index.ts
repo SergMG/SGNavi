@@ -90,10 +90,15 @@ interface ValhallaResponse {
   alternates?: Array<{ trip?: ValhallaTrip }>;
 }
 
-async function fetchValhallaVariants(from: Point, to: Point, via: Point[]): Promise<RouteVariant[]> {
+async function fetchValhallaVariants(
+  from: Point,
+  to: Point,
+  via: Point[],
+  timeoutMs = 5000,
+): Promise<RouteVariant[]> {
   const locations = [from, ...via, to].map((p) => ({ lat: p.latitude, lon: p.longitude }));
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 5000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   let res: Response;
   try {
     res = await fetch('https://valhalla1.openstreetmap.de/route', {
@@ -192,16 +197,59 @@ async function fetchOsrmVariants(from: Point, to: Point, via: Point[]): Promise<
   throw lastError instanceof Error ? lastError : new Error('OSRM недоступен');
 }
 
+function variantSignature(v: RouteVariant): string {
+  const g = v.geometry;
+  if (g.length < 4) return '';
+  return [0.25, 0.5, 0.75]
+    .map((f) => g[Math.floor((g.length - 1) * f)])
+    .map((p) => `${p.latitude.toFixed(1)},${p.longitude.toFixed(1)}`)
+    .join('|');
+}
+
+function mergeVariants(base: RouteVariant[], extra: RouteVariant[]): RouteVariant[] {
+  const out = [...base];
+  const seen = new Set(out.map((v) => `${Math.round(v.distance / 1000)}:${variantSignature(v)}`));
+  for (const v of extra) {
+    const key = `${Math.round(v.distance / 1000)}:${variantSignature(v)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(v);
+  }
+  return out;
+}
+
+// Все доступные варианты: OSRM отвечает быстро (обычно 2 шт.), Valhalla — когда доступна (до 3-4 шт.).
+// Варианты обеих служб объединяются без дублей; onUpdate вызывается по мере поступления результатов.
+export async function fetchAllRouteVariants(
+  from: Point,
+  to: Point,
+  via: Point[] = [],
+  onUpdate?: (variants: RouteVariant[]) => void,
+): Promise<RouteVariant[]> {
+  let result: RouteVariant[] = [];
+  const mergeAndNotify = (extra: RouteVariant[]) => {
+    if (!extra || extra.length === 0) return;
+    result = mergeVariants(result, extra);
+    onUpdate?.([...result]);
+  };
+
+  await Promise.all([
+    fetchOsrmVariants(from, to, via).then(mergeAndNotify).catch(() => {}),
+    fetchValhallaVariants(from, to, via, 20000).then(mergeAndNotify).catch(() => {}),
+  ]);
+  if (result.length === 0) throw new Error('Не удалось построить маршрут: сервисы маршрутизации недоступны');
+  return result;
+}
+
 export async function fetchRouteVariants(
   from: Point,
   to: Point,
   via: Point[] = [],
 ): Promise<RouteVariant[]> {
   try {
-    return await fetchValhallaVariants(from, to, via);
+    return await fetchOsrmVariants(from, to, via);
   } catch {
-    // запасной вариант — OSRM (обычно один маршрут)
-    return fetchOsrmVariants(from, to, via);
+    return fetchValhallaVariants(from, to, via, 15000);
   }
 }
 
