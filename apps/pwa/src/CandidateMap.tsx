@@ -61,8 +61,10 @@ export function CandidateMap({ point, stations, preferredId, onMovePoint, onPick
   // move the draggable point marker when point changes (drag end / station click)
   useEffect(() => {
     const m = pointMarkerRef.current;
+    const map = mapRef.current;
     if (!m) return;
     m.setLatLng([point.latitude, point.longitude]);
+    map?.panTo([point.latitude, point.longitude]);
   }, [point.latitude, point.longitude]);
 
   // station markers (clickable → pick as preferred)

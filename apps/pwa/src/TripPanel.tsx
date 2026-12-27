@@ -53,6 +53,7 @@ interface TripPanelProps {
   variants: RouteVariant[];
   variantIndex: number;
   fuelType: string;
+  brandFilter: string[];
   onCandidates: (list: StationData[]) => void;
   onPlanPoints: (pts: { step: number; latitude: number; longitude: number; distance: number; time: number }[]) => void;
 }
@@ -75,6 +76,7 @@ export function TripPanel({
   variants,
   variantIndex,
   fuelType,
+  brandFilter,
   onCandidates,
   onPlanPoints,
 }: TripPanelProps) {
@@ -152,7 +154,7 @@ export function TripPanel({
   );
 
   const fetchStationsAround = useCallback(
-    async (p: Point) => {
+    async (p: Point, append = false) => {
       const source = boot.ctx.services.get<FuelSource>(FUEL_SOURCE_SERVICE);
       if (!source) return;
       const radius = Number(String(radiusKm).replace(',', '.')) || 3;
@@ -168,7 +170,6 @@ export function TripPanel({
             distanceMeters(p, { latitude: a.latitude, longitude: a.longitude }) -
             distanceMeters(p, { latitude: b.latitude, longitude: b.longitude }),
         );
-        setCandidates(list);
         setCandidatePoint(p);
         const pr = variant ? routeProgress(p, variant.geometry) : null;
         setCandidateInfo({
@@ -178,10 +179,22 @@ export function TripPanel({
               ? variant.duration * (pr.distanceFromStart / variant.distance)
               : 0,
         });
-        setPreferredId(null);
-        setAltIds([]);
+        if (append) {
+          setCandidates((prev) => {
+            const seen = new Set(prev.map((x) => x.id));
+            return [...prev, ...list.filter((x) => !seen.has(x.id))];
+          });
+        } else {
+          setCandidates(list);
+          setPreferredId(null);
+          setAltIds([]);
+        }
         if (list.length === 0) {
-          setMsg('Рядом с точкой АЗС не найдено — передвиньте точку на карте или измените радиус');
+          setMsg(
+            append
+              ? 'Дальше по маршруту АЗС не найдено — увеличьте радиус или шаг'
+              : 'Рядом с точкой АЗС не найдено — передвиньте точку на карте или измените радиус',
+          );
         }
       } catch (e) {
         setMsg(e instanceof Error ? e.message : String(e));
@@ -227,6 +240,23 @@ export function TripPanel({
     },
     [variant],
   );
+
+  const searchFurther = useCallback(async () => {
+    if (!activePlan || !variant || !candidateInfo) return;
+    const sm = stepMeters(variant, activePlan.stepValue);
+    if (!(sm > 0)) {
+      setMsg('Не удалось рассчитать шаг');
+      return;
+    }
+    const target = Math.min(candidateInfo.distance + sm, variant.distance - 1);
+    if (target <= candidateInfo.distance + 1) {
+      setMsg('Достигнут конец маршрута');
+      return;
+    }
+    const along = pointAtDistance(variant.geometry, target);
+    if (!along) return;
+    await fetchStationsAround(along.point, true);
+  }, [activePlan, variant, candidateInfo, stepMeters, fetchStationsAround]);
 
   const startPlanning = useCallback(async () => {
     if (!route) {
@@ -365,6 +395,15 @@ export function TripPanel({
     [],
   );
 
+  const shownCandidates = useMemo(() => {
+    const list =
+      brandFilter.length === 0
+        ? candidates
+        : candidates.filter((c) => !!c.brand && brandFilter.includes(c.brand));
+    if (!preferredId) return list;
+    return [...list].sort((a, b) => (a.id === preferredId ? -1 : 0) - (b.id === preferredId ? -1 : 0));
+  }, [candidates, brandFilter, preferredId]);
+
   const stops = activePlan?.stops ?? [];
   const activeIndex = stops.findIndex((s) => !s.done);
   const allDone = stops.length > 0 && activeIndex === -1;
@@ -445,7 +484,7 @@ export function TripPanel({
               {candidatePoint && (
                 <CandidateMap
                   point={candidatePoint}
-                  stations={candidates}
+                  stations={shownCandidates}
                   preferredId={preferredId}
                   onMovePoint={moveCandidate}
                   onPickStation={pickStation}
@@ -456,11 +495,16 @@ export function TripPanel({
                 {candidateInfo.time > 0 ? ` · ~${formatDuration(candidateInfo.time)}` : ''}
               </div>
               <p className="muted">
-                Точку можно перетащить на карте; клик по заправке — сделать её основной.
-                Или выберите основную и запасные в списке:
+                Точку можно перетащить на карте; клик по заправке — сделать её основной (она поднимается в начало
+                списка). «Искать дальше по маршруту» добавляет заправки дальше — отметьте их как запасные.
               </p>
+              {shownCandidates.length === 0 && (
+                <p className="muted">
+                  Нет заправок выбранных брендов рядом с точкой — измените фильтр брендов или радиус.
+                </p>
+              )}
               <ul className="stations">
-                {candidates.map((c) => {
+                {shownCandidates.map((c) => {
                   const isPref = preferredId === c.id;
                   const isAlt = altIds.includes(c.id);
                   return (
@@ -519,6 +563,14 @@ export function TripPanel({
               <div className="actions">
                 <button type="button" onClick={() => void confirmStop()} disabled={!preferredId || loading}>
                   Подтвердить и дальше →
+                </button>
+                <button
+                  type="button"
+                  className="mini"
+                  onClick={() => void searchFurther()}
+                  disabled={loading || !candidateInfo}
+                >
+                  Искать дальше по маршруту →
                 </button>
                 <button
                   type="button"

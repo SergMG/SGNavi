@@ -92,7 +92,7 @@ export function App() {
   const [fuelType, setFuelType] = useState<string>('octane_95');
   const [nearby, setNearby] = useState<StationData[]>([]);
   const [selected, setSelected] = useState<Station[]>([]);
-  const [hiddenBrands, setHiddenBrands] = useState<string[]>([]);
+  const [brandFilter, setBrandFilter] = useState<string[]>([]);
   const [routes, setRoutes] = useState<Route[]>([]);
   const [places, setPlaces] = useState<Place[]>([]);
   const [selectedRouteId, setSelectedRouteId] = useState('');
@@ -125,7 +125,7 @@ export function App() {
         }
 
         setFuelType(b.ctx.config.get<string>('fuel.type', 'octane_95') ?? 'octane_95');
-        setHiddenBrands(b.ctx.config.get<string[]>('brands.hidden', []) ?? []);
+        setBrandFilter(b.ctx.config.get<string[]>('brands.filter', []) ?? []);
 
         const stationsSvc = b.ctx.services.get<StationsService>(STATIONS_SERVICE);
         setSelected(stationsSvc?.list ?? []);
@@ -203,37 +203,45 @@ export function App() {
     [boot],
   );
 
-  const toggleBrand = useCallback(
+  const toggleBrandFilter = useCallback(
     (brand: string) => {
-      const next = hiddenBrands.includes(brand)
-        ? hiddenBrands.filter((x) => x !== brand)
-        : [...hiddenBrands, brand];
-      setHiddenBrands(next);
-      boot?.ctx.config.set('brands.hidden', next);
+      const next = brandFilter.includes(brand)
+        ? brandFilter.filter((x) => x !== brand)
+        : [...brandFilter, brand];
+      setBrandFilter(next);
+      boot?.ctx.config.set('brands.filter', next);
     },
-    [boot, hiddenBrands],
+    [boot, brandFilter],
   );
+
+  const clearBrandFilter = useCallback(() => {
+    setBrandFilter([]);
+    boot?.ctx.config.set('brands.filter', []);
+  }, [boot]);
 
   const openFullMaps = useCallback(() => {
     const center = pos ? { latitude: pos.latitude, longitude: pos.longitude, zoom: 15 } : undefined;
     window.open(buildSiteUrl(center), '_blank', 'noopener,noreferrer');
   }, [pos]);
 
-  const visibleNearby = useMemo(
-    () => nearby.filter((s) => !s.brand || !hiddenBrands.includes(s.brand)),
-    [nearby, hiddenBrands],
+  const brandMatches = useCallback(
+    (s: { brand?: string }) =>
+      brandFilter.length === 0 || (!!s.brand && brandFilter.includes(s.brand)),
+    [brandFilter],
+  );
+  const visibleNearby = useMemo(() => nearby.filter(brandMatches), [nearby, brandMatches]);
+  const visibleSelected = useMemo(() => selected.filter(brandMatches), [selected, brandMatches]);
+  const visibleTripCandidates = useMemo(
+    () => tripCandidates.filter(brandMatches),
+    [tripCandidates, brandMatches],
   );
   const mapNearby = useMemo(
-    () => [...visibleNearby, ...tripCandidates],
-    [visibleNearby, tripCandidates],
-  );
-  const visibleSelected = useMemo(
-    () => selected.filter((s) => !s.brand || !hiddenBrands.includes(s.brand)),
-    [selected, hiddenBrands],
+    () => [...visibleNearby, ...visibleTripCandidates],
+    [visibleNearby, visibleTripCandidates],
   );
   const brands = [
     ...new Set(
-      [...nearby, ...selected]
+      [...nearby, ...selected, ...tripCandidates]
         .map((s) => s.brand)
         .filter((b): b is string => typeof b === 'string' && b.length > 0),
     ),
@@ -399,19 +407,27 @@ export function App() {
 
           {brands.length > 0 && (
             <section className="card">
-              <h2>Бренды (скрыть с карты)</h2>
-              <p className="muted">Нажмите на бренд, чтобы скрыть его с карты. Скрытые можно вернуть.</p>
+              <h2>Бренды заправок</h2>
+              <p className="muted">
+                Нажмите на бренд, чтобы учитывать только выбранные. Ничего не выбрано — показываем все.
+              </p>
               <div className="chips">
+                <button
+                  type="button"
+                  className={`chip ${brandFilter.length === 0 ? 'chip-on' : ''}`}
+                  onClick={clearBrandFilter}
+                >
+                  Все
+                </button>
                 {brands.map((b) => {
-                  const hidden = hiddenBrands.includes(b);
+                  const on = brandFilter.includes(b);
                   return (
                     <button
                       key={b}
                       type="button"
-                      className={`chip ${hidden ? 'chip-hidden' : ''}`}
-                      onClick={() => toggleBrand(b)}
+                      className={`chip ${on ? 'chip-on' : ''}`}
+                      onClick={() => toggleBrandFilter(b)}
                     >
-                      {hidden ? '⊘ ' : ''}
                       {b}
                     </button>
                   );
@@ -500,7 +516,7 @@ export function App() {
 
             <p className="muted">
               Сохранено заправок: {selected.length}
-              {hiddenBrands.length > 0 ? ` · скрыто брендов: ${hiddenBrands.length}` : ''}
+              {brandFilter.length > 0 ? ` · учитываются бренды: ${brandFilter.join(', ')}` : ''}
             </p>
           </section>
 
@@ -544,6 +560,7 @@ export function App() {
             variants={variants}
             variantIndex={variantIndex}
             fuelType={fuelType}
+            brandFilter={brandFilter}
             onCandidates={setTripCandidates}
             onPlanPoints={setPlanPoints}
           />
