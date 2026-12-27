@@ -78,6 +78,10 @@ h2 { font-size: 16px; margin: 0 0 8px; }
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
 }
 
+.trip-stop { border-left: 3px solid transparent; padding-left: 8px; }
+.trip-stop-active { border-left-color: #ffcc00; }
+.trip-stop-done { opacity: 0.65; }
+
 .map-card {
   height: 52vh;
   margin-bottom: 16px;

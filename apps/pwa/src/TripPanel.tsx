@@ -1,0 +1,568 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { Route } from '@maps/routing';
+import type { Point, RouteVariant } from '@maps/georoute';
+import {
+  distanceMeters,
+  formatDistance,
+  formatDuration,
+  pointAtDistance,
+  routeProgress,
+} from '@maps/georoute';
+import { FUEL_SOURCE_SERVICE } from '@maps/fuel-source-osm';
+import type { FuelSource, StationData } from '@maps/fuel-source-osm';
+import { FUEL_TYPES } from '@maps/fuel-types';
+import { buildNavigatorUrl, buildNavigatorUrlTo } from '@maps/maps';
+import type { BootResult } from './bootstrap';
+import { freshnessColor, updatedAtLabel } from './freshness';
+
+interface TripStation {
+  id: string;
+  name: string;
+  brand?: string;
+  latitude: number;
+  longitude: number;
+  fuelTypes: string[];
+  updatedAt?: number;
+}
+
+interface TripStop {
+  order: number;
+  preferred: TripStation;
+  alternatives: TripStation[];
+  distanceAlong: number;
+  done: boolean;
+  doneAt?: number;
+}
+
+interface TripPlan {
+  routeId: string;
+  routeName: string;
+  variantIndex: number;
+  stepMode: 'km' | 'hours';
+  stepValue: number;
+  radiusKm: number;
+  stops: TripStop[];
+  finished: boolean;
+  updatedAt: number;
+}
+
+interface TripPanelProps {
+  boot: BootResult;
+  route: Route | null;
+  variants: RouteVariant[];
+  variantIndex: number;
+  fuelType: string;
+  onCandidates: (list: StationData[]) => void;
+  onPlanPoints: (pts: { step: number; latitude: number; longitude: number; distance: number; time: number }[]) => void;
+}
+
+function toTripStation(s: StationData): TripStation {
+  return {
+    id: s.id,
+    name: s.name,
+    brand: s.brand,
+    latitude: s.latitude,
+    longitude: s.longitude,
+    fuelTypes: s.fuelTypes,
+    updatedAt: s.osmUpdatedAt,
+  };
+}
+
+export function TripPanel({
+  boot,
+  route,
+  variants,
+  variantIndex,
+  fuelType,
+  onCandidates,
+  onPlanPoints,
+}: TripPanelProps) {
+  const [stepMode, setStepMode] = useState<'km' | 'hours'>('km');
+  const [stepValue, setStepValue] = useState('150');
+  const [radiusKm, setRadiusKm] = useState('3');
+  const [plan, setPlan] = useState<TripPlan | null>(null);
+  const [candidates, setCandidates] = useState<StationData[]>([]);
+  const [candidateInfo, setCandidateInfo] = useState<{ distance: number; time: number } | null>(null);
+  const [preferredId, setPreferredId] = useState<string | null>(null);
+  const [altIds, setAltIds] = useState<string[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const saved = await boot.ctx.storage.get<TripPlan>('trip', 'plan');
+        if (!cancelled && saved) setPlan(saved);
+      } catch {
+        // ignore
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [boot]);
+
+  const variant = useMemo(() => {
+    if (variants.length === 0) return null;
+    return variants[Math.min(variantIndex, variants.length - 1)];
+  }, [variants, variantIndex]);
+
+  const activePlan = useMemo(() => {
+    if (!plan || !route) return null;
+    if (plan.routeId !== route.id || plan.variantIndex !== variantIndex) return null;
+    return plan;
+  }, [plan, route, variantIndex]);
+
+  useEffect(() => {
+    onCandidates(candidates);
+  }, [candidates, onCandidates]);
+
+  useEffect(() => {
+    const stops = activePlan?.stops ?? [];
+    onPlanPoints(
+      stops.map((s) => ({
+        step: s.order,
+        latitude: s.preferred.latitude,
+        longitude: s.preferred.longitude,
+        distance: s.distanceAlong,
+        time: 0,
+      })),
+    );
+  }, [activePlan, onPlanPoints]);
+
+  // при смене маршрута/варианта сбрасываем текущий выбор кандидатов
+  useEffect(() => {
+    setCandidates([]);
+    setPreferredId(null);
+    setAltIds([]);
+    setCandidateInfo(null);
+    setMsg(null);
+  }, [route?.id, variantIndex]);
+
+  const stepMeters = useCallback(
+    (v: RouteVariant, value: number): number => {
+      if (stepMode === 'km') return value * 1000;
+      if (!(v.duration > 0)) return 0;
+      return v.distance * ((value * 3600) / v.duration);
+    },
+    [stepMode],
+  );
+
+  const loadCandidates = useCallback(
+    async (v: RouteVariant, targetDist: number) => {
+      const source = boot.ctx.services.get<FuelSource>(FUEL_SOURCE_SERVICE);
+      if (!source) return;
+      const along = pointAtDistance(v.geometry, targetDist);
+      if (!along) return;
+      const radius = Number(String(radiusKm).replace(',', '.')) || 3;
+      setLoading(true);
+      setMsg(null);
+      try {
+        const list = await source.fetchStations(
+          { latitude: along.point.latitude, longitude: along.point.longitude },
+          radius * 1000,
+        );
+        list.sort(
+          (a, b) =>
+            distanceMeters(along.point, { latitude: a.latitude, longitude: a.longitude }) -
+            distanceMeters(along.point, { latitude: b.latitude, longitude: b.longitude }),
+        );
+        setCandidates(list);
+        setCandidateInfo({
+          distance: targetDist,
+          time: v.duration > 0 ? v.duration * (targetDist / v.distance) : 0,
+        });
+        setPreferredId(null);
+        setAltIds([]);
+        if (list.length === 0) {
+          setMsg('Рядом с расчётной точкой АЗС не найдено — попробуйте изменить радиус или шаг');
+        }
+      } catch (e) {
+        setMsg(e instanceof Error ? e.message : String(e));
+      } finally {
+        setLoading(false);
+      }
+    },
+    [boot, radiusKm],
+  );
+
+  const startPlanning = useCallback(async () => {
+    if (!route) {
+      setMsg('Сначала выберите маршрут');
+      return;
+    }
+    if (!variant) {
+      setMsg('Сначала постройте маршрут');
+      return;
+    }
+    const value = Number(String(stepValue).replace(',', '.'));
+    if (!(value > 0)) {
+      setMsg('Укажите положительный параметр отрезка');
+      return;
+    }
+    const radius = Number(String(radiusKm).replace(',', '.')) || 3;
+    const next: TripPlan = {
+      routeId: route.id,
+      routeName: route.name,
+      variantIndex,
+      stepMode,
+      stepValue: value,
+      radiusKm: radius,
+      stops: [],
+      finished: false,
+      updatedAt: Date.now(),
+    };
+    setPlan(next);
+    await boot.ctx.storage.set('trip', 'plan', next);
+
+    const sm = stepMeters(variant, value);
+    if (!(sm > 0)) {
+      setMsg('Не удалось рассчитать отрезок (нет длительности маршрута)');
+      return;
+    }
+    if (sm >= variant.distance - 1) {
+      setMsg('Отрезок больше длины маршрута');
+      return;
+    }
+    await loadCandidates(variant, sm);
+  }, [route, variant, variantIndex, stepMode, stepValue, radiusKm, boot, stepMeters, loadCandidates]);
+
+  const continuePlanning = useCallback(async () => {
+    if (!activePlan || !variant) return;
+    const last = activePlan.stops.length > 0 ? activePlan.stops[activePlan.stops.length - 1] : null;
+    const anchor = last ? last.distanceAlong : 0;
+    const sm = stepMeters(variant, activePlan.stepValue);
+    if (!(sm > 0)) {
+      setMsg('Не удалось рассчитать отрезок');
+      return;
+    }
+    const target = anchor + sm;
+    if (target >= variant.distance - 1) {
+      const done: TripPlan = { ...activePlan, finished: true, updatedAt: Date.now() };
+      setPlan(done);
+      await boot.ctx.storage.set('trip', 'plan', done);
+      setCandidates([]);
+      setCandidateInfo(null);
+      setMsg('Конец маршрута — планирование завершено');
+      return;
+    }
+    await loadCandidates(variant, target);
+  }, [activePlan, variant, boot, stepMeters, loadCandidates]);
+
+  const confirmStop = useCallback(async () => {
+    if (!activePlan || !variant || !preferredId) return;
+    const pref = candidates.find((c) => c.id === preferredId);
+    if (!pref) return;
+    const alts = candidates.filter((c) => c.id !== preferredId && altIds.includes(c.id));
+    const pr = routeProgress({ latitude: pref.latitude, longitude: pref.longitude }, variant.geometry);
+    const distanceAlong = pr?.distanceFromStart ?? candidateInfo?.distance ?? 0;
+    const stop: TripStop = {
+      order: activePlan.stops.length + 1,
+      preferred: toTripStation(pref),
+      alternatives: alts.map(toTripStation),
+      distanceAlong,
+      done: false,
+    };
+    const withStop: TripPlan = {
+      ...activePlan,
+      stops: [...activePlan.stops, stop],
+      updatedAt: Date.now(),
+    };
+    setPlan(withStop);
+    await boot.ctx.storage.set('trip', 'plan', withStop);
+
+    const sm = stepMeters(variant, activePlan.stepValue);
+    const target = distanceAlong + sm;
+    if (target >= variant.distance - 1) {
+      const done: TripPlan = { ...withStop, finished: true, updatedAt: Date.now() };
+      setPlan(done);
+      await boot.ctx.storage.set('trip', 'plan', done);
+      setCandidates([]);
+      setPreferredId(null);
+      setAltIds([]);
+      setCandidateInfo(null);
+      setMsg('Это последняя заправка перед финишем — план поездки готов');
+    } else {
+      await loadCandidates(variant, target);
+    }
+  }, [activePlan, variant, preferredId, candidates, altIds, candidateInfo, boot, stepMeters, loadCandidates]);
+
+  const completeStop = useCallback(
+    async (index: number) => {
+      if (!activePlan) return;
+      const stops = activePlan.stops.map((s, i) =>
+        i === index ? { ...s, done: true, doneAt: Date.now() } : s,
+      );
+      const next: TripPlan = { ...activePlan, stops, updatedAt: Date.now() };
+      setPlan(next);
+      await boot.ctx.storage.set('trip', 'plan', next);
+    },
+    [activePlan, boot],
+  );
+
+  const resetPlan = useCallback(async () => {
+    setPlan(null);
+    setCandidates([]);
+    setPreferredId(null);
+    setAltIds([]);
+    setCandidateInfo(null);
+    setMsg(null);
+    try {
+      await boot.ctx.storage.remove('trip', 'plan');
+    } catch {
+      // ignore
+    }
+  }, [boot]);
+
+  const openNavigator = useCallback(
+    (to: { latitude: number; longitude: number }, from?: { latitude: number; longitude: number } | null) => {
+      window.location.href = from
+        ? buildNavigatorUrl({ latitude: from.latitude, longitude: from.longitude }, to)
+        : buildNavigatorUrlTo(to);
+    },
+    [],
+  );
+
+  const stops = activePlan?.stops ?? [];
+  const activeIndex = stops.findIndex((s) => !s.done);
+  const allDone = stops.length > 0 && activeIndex === -1;
+
+  return (
+    <section className="card">
+      <h2>Поездка</h2>
+      {!route && (
+        <p className="muted">
+          Выберите маршрут в блоке «Маршрут» — затем спланируем заправки по отрезкам.
+        </p>
+      )}
+
+      {route && !activePlan && (
+        <>
+          <p className="muted">
+            Маршрут «{route.name}». Задайте отрезок: приложение рассчитает точку на маршруте, покажет АЗС рядом;
+            вы выберете основную и запасные, а следующая точка будет уже от основной заправки.
+          </p>
+          <div className="row">
+            <span className="muted">Заправки через:</span>
+            <button
+              type="button"
+              className={`chip ${stepMode === 'km' ? 'chip-on' : ''}`}
+              onClick={() => setStepMode('km')}
+            >
+              км
+            </button>
+            <button
+              type="button"
+              className={`chip ${stepMode === 'hours' ? 'chip-on' : ''}`}
+              onClick={() => setStepMode('hours')}
+            >
+              часы
+            </button>
+            <input
+              type="number"
+              inputMode="decimal"
+              min="0"
+              step="any"
+              value={stepValue}
+              onChange={(e) => setStepValue(e.target.value)}
+              style={{ width: 90 }}
+            />
+            <span className="muted">радиус поиска, км</span>
+            <input
+              type="number"
+              inputMode="decimal"
+              min="0"
+              step="any"
+              value={radiusKm}
+              onChange={(e) => setRadiusKm(e.target.value)}
+              style={{ width: 70 }}
+            />
+          </div>
+          <div className="actions">
+            <button
+              type="button"
+              onClick={() => void startPlanning()}
+              disabled={loading || variants.length === 0}
+            >
+              Начать планирование
+            </button>
+          </div>
+        </>
+      )}
+
+      {activePlan && (
+        <>
+          <p className="muted">
+            Маршрут «{activePlan.routeName}» · шаг {activePlan.stepValue}{' '}
+            {activePlan.stepMode === 'km' ? 'км' : 'ч'} · заправок: {stops.length}
+            {activePlan.finished ? ' · план готов' : ''}
+          </p>
+
+          {candidates.length > 0 && candidateInfo && (
+            <div className="trip-candidates">
+              <div className="status">
+                Точка на маршруте: {formatDistance(candidateInfo.distance)} от старта
+                {candidateInfo.time > 0 ? ` · ~${formatDuration(candidateInfo.time)}` : ''}
+              </div>
+              <p className="muted">Выберите основную заправку и запасные:</p>
+              <ul className="stations">
+                {candidates.map((c) => {
+                  const isPref = preferredId === c.id;
+                  const isAlt = altIds.includes(c.id);
+                  return (
+                    <li key={c.id} className="station">
+                      <div className="station-head">
+                        <span className="station-name">
+                          <span
+                            className="fresh-dot"
+                            style={{ background: freshnessColor(c.osmUpdatedAt) }}
+                          />
+                          {c.name}
+                        </span>
+                        <div className="row">
+                          <button
+                            type="button"
+                            className={`chip ${isPref ? 'chip-on' : ''}`}
+                            onClick={() => {
+                              setPreferredId(c.id);
+                              setAltIds((prev) => prev.filter((x) => x !== c.id));
+                            }}
+                          >
+                            Основная
+                          </button>
+                          <button
+                            type="button"
+                            className={`chip ${isAlt ? 'chip-hit' : ''}`}
+                            onClick={() =>
+                              setAltIds((prev) =>
+                                prev.includes(c.id) ? prev.filter((x) => x !== c.id) : [...prev, c.id],
+                              )
+                            }
+                            disabled={isPref}
+                          >
+                            Запасная
+                          </button>
+                        </div>
+                      </div>
+                      <div className="chips">
+                        {c.fuelTypes.length === 0 && (
+                          <span className="muted">типы топлива не указаны</span>
+                        )}
+                        {c.fuelTypes.map((fid) => (
+                          <span
+                            key={fid}
+                            className={`chip chip-static ${fid === fuelType ? 'chip-hit' : ''}`}
+                          >
+                            {FUEL_TYPES.find((f) => f.id === fid)?.name ?? fid}
+                          </span>
+                        ))}
+                      </div>
+                      <div className="muted">{updatedAtLabel(c.osmUpdatedAt)}</div>
+                    </li>
+                  );
+                })}
+              </ul>
+              <div className="actions">
+                <button type="button" onClick={() => void confirmStop()} disabled={!preferredId || loading}>
+                  Подтвердить и дальше →
+                </button>
+                <button
+                  type="button"
+                  className="mini"
+                  onClick={() => {
+                    setCandidates([]);
+                    setPreferredId(null);
+                    setAltIds([]);
+                  }}
+                >
+                  Отмена
+                </button>
+              </div>
+            </div>
+          )}
+
+          {loading && <p className="muted">Ищу АЗС…</p>}
+
+          {stops.length > 0 && (
+            <ul className="stations trip-stops">
+              {stops.map((st, i) => {
+                const isActive = i === activeIndex;
+                const fromLabel = i === 0 ? (route?.from ?? 'Старт') : stops[i - 1].preferred.name;
+                const prev = i > 0 ? stops[i - 1] : null;
+                const options = [st.preferred, ...st.alternatives];
+                return (
+                  <li
+                    key={st.order}
+                    className={`station trip-stop ${isActive ? 'trip-stop-active' : ''} ${st.done ? 'trip-stop-done' : ''}`}
+                  >
+                    <div className="station-head">
+                      <span className="station-name">
+                        {st.done ? '✓ ' : ''}
+                        {st.order}. {fromLabel} → {st.preferred.name}
+                      </span>
+                      {isActive && (
+                        <button type="button" className="mini" onClick={() => void completeStop(i)}>
+                          ✓ Заправился
+                        </button>
+                      )}
+                    </div>
+                    <div className="muted">{formatDistance(st.distanceAlong)} от старта</div>
+                    {isActive && (
+                      <>
+                        <div className="muted">
+                          Нажмите вариант — откроется Яндекс.Навигатор (от текущего местоположения):
+                        </div>
+                        <div className="chips">
+                          {options.map((opt, oi) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              className={`chip ${oi === 0 ? 'chip-on' : ''}`}
+                              onClick={() => openNavigator(opt, null)}
+                            >
+                              {oi + 1}. {opt.name}
+                            </button>
+                          ))}
+                        </div>
+                        {st.alternatives.length > 0 && (
+                          <div className="muted">Запасных вариантов: {st.alternatives.length}</div>
+                        )}
+                        {prev && (
+                          <div className="actions">
+                            <button
+                              type="button"
+                              className="mini"
+                              onClick={() => openNavigator(st.preferred, prev.preferred)}
+                            >
+                              От заправки «{prev.preferred.name}»
+                            </button>
+                          </div>
+                        )}
+                      </>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+
+          {activePlan.finished && allDone && <p className="hit">Поездка завершена ✓</p>}
+
+          <div className="actions">
+            {!activePlan.finished && candidates.length === 0 && !loading && (
+              <button type="button" onClick={() => void continuePlanning()}>
+                {stops.length === 0 ? 'Рассчитать первую точку' : 'Следующая точка →'}
+              </button>
+            )}
+            <button type="button" className="mini" onClick={() => void resetPlan()}>
+              Сбросить план
+            </button>
+          </div>
+        </>
+      )}
+
+      {msg && <p className="muted">{msg}</p>}
+    </section>
+  );
+}

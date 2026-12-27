@@ -68,6 +68,11 @@ export function buildNavigatorUrl(from: NavPoint, to: NavPoint, via: NavPoint[] 
   return `yandexnavi://build_route_on_map?${parts.join('&')}`;
 }
 
+// Маршрут до точки «от текущего местоположения» — Навигатор сам возьмёт текущие координаты.
+export function buildNavigatorUrlTo(to: NavPoint): string {
+  return `yandexnavi://build_route_on_map?lat_to=${to.latitude.toFixed(6)}&lon_to=${to.longitude.toFixed(6)}`;
+}
+
 export function createMapFrame(container: HTMLElement, url: string): HTMLIFrameElement {
   const iframe = document.createElement('iframe');
   iframe.setAttribute('allow', 'geolocation; fullscreen');
