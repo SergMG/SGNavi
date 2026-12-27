@@ -7,6 +7,7 @@ import { PLACES_SERVICE, PlacesEvents } from '@maps/places';
 import type { PlacesService, Place } from '@maps/places';
 import { parseCoordinates, parseGpxTrack, polylineLengthMeters, reverseGeocode } from '@maps/georoute';
 import type { BootResult } from './bootstrap';
+import { YANDEX_GPX_BOOKMARKLET } from './yandexGpxBookmarklet';
 
 export function RoutesPanel({
   boot,
@@ -120,6 +121,15 @@ export function RoutesPanel({
     setPlaceName('');
   }, [placesSvc, pos, placeName, places.length]);
 
+  const copyBookmarklet = useCallback(async () => {
+    try {
+      await navigator.clipboard.writeText(YANDEX_GPX_BOOKMARKLET);
+      setMsg('Код закладки скопирован — вставь его в адрес новой закладки');
+    } catch {
+      setMsg('Не удалось скопировать — перетащи ссылку «GPX из Яндекс.Карт» на панель закладок');
+    }
+  }, []);
+
   return (
     <section className="card">
       <h2>Маршрут</h2>
@@ -146,6 +156,50 @@ export function RoutesPanel({
           onChange={(e) => void onGpxFile(e)}
         />
       </label>
+
+      <details className="gpx-help">
+        <summary>Как получить GPX из Яндекс.Карт</summary>
+        <ol>
+          <li>Построй маршрут на Яндекс.Картах и выбери нужный вариант.</li>
+          <li>
+            Перетащи ссылку{' '}
+            <a
+              href={YANDEX_GPX_BOOKMARKLET}
+              draggable
+              onClick={(e) => e.preventDefault()}
+              title="Перетащите на панель закладок"
+            >
+              📥 GPX из Яндекс.Карт
+            </a>{' '}
+            на панель закладок браузера.
+          </li>
+          <li>
+            На вкладке с построенным маршрутом нажми эту закладку → выбери номер варианта в окне → скачается
+            файл .gpx.
+          </li>
+          <li>Здесь: «Импорт GPX-трека» → выбери скачанный файл.</li>
+        </ol>
+        <div className="row">
+          <button type="button" className="mini" onClick={() => void copyBookmarklet()}>
+            Скопировать код закладки
+          </button>
+        </div>
+        <p className="muted">
+          Альтернатива — расширение Chrome{' '}
+          <a href="https://github.com/IgorShadurin/yandex-maps-gpx" target="_blank" rel="noreferrer">
+            Yandex Maps → GPX
+          </a>
+          , или скрипт{' '}
+          <a
+            href="https://github.com/yankovskiy/tampermonkey-scripts"
+            target="_blank"
+            rel="noreferrer"
+          >
+            Yandex Maps → GPX Export
+          </a>{' '}
+          для Tampermonkey (добавляет кнопку «Скачать трек в GPX» прямо на странице маршрута).
+        </p>
+      </details>
 
       <div className="field">
         <span>Избранные места</span>

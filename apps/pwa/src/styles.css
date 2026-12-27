@@ -109,6 +109,12 @@ h2 { font-size: 16px; margin: 0 0 8px; }
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
 }
 
+.gpx-help { margin: 6px 0 10px; }
+.gpx-help summary { cursor: pointer; color: #8fc7ff; }
+.gpx-help ol { margin: 6px 0; padding-left: 20px; }
+.gpx-help a { color: #8fc7ff; text-decoration: underline; }
+.gpx-help p { margin: 6px 0 0; }
+
 .map-card {
   height: 52vh;
   margin-bottom: 16px;
