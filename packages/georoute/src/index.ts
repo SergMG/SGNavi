@@ -90,21 +90,39 @@ interface ValhallaResponse {
   alternates?: Array<{ trip?: ValhallaTrip }>;
 }
 
+export interface RouteOptions {
+  avoidTolls?: boolean;
+  avoidFerries?: boolean;
+  avoidHighways?: boolean;
+}
+
 async function fetchValhallaVariants(
   from: Point,
   to: Point,
   via: Point[],
   timeoutMs = 5000,
+  options: RouteOptions = {},
 ): Promise<RouteVariant[]> {
   const locations = [from, ...via, to].map((p) => ({ lat: p.latitude, lon: p.longitude }));
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const costing: Record<string, number> = {};
+  if (options.avoidTolls) costing.use_tolls = 0;
+  if (options.avoidFerries) costing.use_ferry = 0;
+  if (options.avoidHighways) costing.use_highways = 0;
+  const payload: Record<string, unknown> = {
+    locations,
+    costing: 'auto',
+    alternates: 3,
+    units: 'kilometers',
+  };
+  if (Object.keys(costing).length > 0) payload.costing_options = { auto: costing };
   let res: Response;
   try {
     res = await fetch('https://valhalla1.openstreetmap.de/route', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify({ locations, costing: 'auto', alternates: 3, units: 'kilometers' }),
+      body: JSON.stringify(payload),
       signal: controller.signal,
     });
   } finally {
@@ -225,6 +243,7 @@ export async function fetchAllRouteVariants(
   to: Point,
   via: Point[] = [],
   onUpdate?: (variants: RouteVariant[]) => void,
+  options: RouteOptions = {},
 ): Promise<RouteVariant[]> {
   let result: RouteVariant[] = [];
   const mergeAndNotify = (extra: RouteVariant[]) => {
@@ -235,7 +254,7 @@ export async function fetchAllRouteVariants(
 
   await Promise.all([
     fetchOsrmVariants(from, to, via).then(mergeAndNotify).catch(() => {}),
-    fetchValhallaVariants(from, to, via, 20000).then(mergeAndNotify).catch(() => {}),
+    fetchValhallaVariants(from, to, via, 20000, options).then(mergeAndNotify).catch(() => {}),
   ]);
   if (result.length === 0) throw new Error('Не удалось построить маршрут: сервисы маршрутизации недоступны');
   return result;

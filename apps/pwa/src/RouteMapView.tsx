@@ -5,7 +5,7 @@ import type { GeoPosition } from '@maps/geolocation';
 import type { Station } from '@maps/stations';
 import type { Place } from '@maps/places';
 import type { StationData } from '@maps/fuel-source-osm';
-import type { RouteVariant } from '@maps/georoute';
+import type { Point, RouteVariant } from '@maps/georoute';
 import { formatDistance, formatDuration, routeProgress } from '@maps/georoute';
 import { freshnessColor, updatedAtLabel } from './freshness';
 
@@ -20,6 +20,11 @@ interface Props {
   nearby: StationData[];
   focus: { latitude: number; longitude: number } | null;
   planPoints: { step: number; latitude: number; longitude: number }[];
+  viaCoords?: (Point | null)[];
+  onAddVia?: (p: Point) => void;
+  onMoveVia?: (index: number, p: Point) => void;
+  onRemoveVia?: (index: number) => void;
+  onPickStation?: (s: StationData) => void;
   onSelectVariant: (index: number) => void;
 }
 
@@ -36,6 +41,11 @@ export function RouteMapView({
   nearby,
   focus,
   planPoints,
+  viaCoords,
+  onAddVia,
+  onMoveVia,
+  onRemoveVia,
+  onPickStation,
   onSelectVariant,
 }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -46,6 +56,15 @@ export function RouteMapView({
   const stationsRef = useRef<Station[]>(stations);
   posRef.current = pos;
   stationsRef.current = stations;
+  const onAddViaRef = useRef(onAddVia);
+  const onMoveViaRef = useRef(onMoveVia);
+  const onRemoveViaRef = useRef(onRemoveVia);
+  const onPickStationRef = useRef(onPickStation);
+  onAddViaRef.current = onAddVia;
+  onMoveViaRef.current = onMoveVia;
+  onRemoveViaRef.current = onRemoveVia;
+  onPickStationRef.current = onPickStation;
+  const lastFitGeomRef = useRef<Point[] | null>(null);
 
   const [follow, setFollow] = useState(false);
 
@@ -81,7 +100,10 @@ export function RouteMapView({
     const v = variants[variantIndex];
     if (v && v.geometry.length >= 2) {
       const latlngs = v.geometry.map((p) => [p.latitude, p.longitude] as [number, number]);
-      L.polyline(latlngs, { color: '#2f7ef7', weight: 5, opacity: 0.9 }).addTo(layer);
+      const routeLine = L.polyline(latlngs, { color: '#2f7ef7', weight: 5, opacity: 0.9 }).addTo(layer);
+      routeLine.on('click', (e: L.LeafletMouseEvent) => {
+        onAddViaRef.current?.({ latitude: e.latlng.lat, longitude: e.latlng.lng });
+      });
 
       const start = v.geometry[0];
       const end = v.geometry[v.geometry.length - 1];
@@ -106,7 +128,7 @@ export function RouteMapView({
 
       const savedIds = new Set(stationsRef.current.map((s) => s.id));
       for (const s of stationsRef.current) {
-        L.circleMarker([s.latitude, s.longitude], {
+        const savedMarker = L.circleMarker([s.latitude, s.longitude], {
           radius: 7,
           color: '#fff',
           weight: 2,
@@ -114,11 +136,12 @@ export function RouteMapView({
           fillOpacity: 1,
         })
           .addTo(layer)
-          .bindTooltip(`${s.name} · обновлено: ${updatedAtLabel(s.osmUpdatedAt)}`);
+          .bindTooltip(`${s.name} · обновлено: ${updatedAtLabel(s.osmUpdatedAt)} · клик — через неё`);
+        savedMarker.on('click', () => onPickStationRef.current?.(s));
       }
       for (const n of nearby) {
         if (savedIds.has(n.id)) continue;
-        L.circleMarker([n.latitude, n.longitude], {
+        const stMarker = L.circleMarker([n.latitude, n.longitude], {
           radius: 5,
           color: '#fff',
           weight: 1,
@@ -126,7 +149,8 @@ export function RouteMapView({
           fillOpacity: 1,
         })
           .addTo(layer)
-          .bindTooltip(`${n.name} · обновлено: ${updatedAtLabel(n.osmUpdatedAt)}`);
+          .bindTooltip(`${n.name} · обновлено: ${updatedAtLabel(n.osmUpdatedAt)} · клик — через неё`);
+        stMarker.on('click', () => onPickStationRef.current?.(n));
       }
       for (const pl of places) {
         L.circleMarker([pl.latitude, pl.longitude], {
@@ -150,8 +174,29 @@ export function RouteMapView({
           .addTo(layer)
           .bindTooltip(`Контрольная точка ${pp.step}`);
       }
+      if (viaCoords) {
+        viaCoords.forEach((vc, vi) => {
+          if (!vc) return;
+          const viaIcon = L.divIcon({
+            className: 'via-div-icon',
+            html: `<div class="via-dot">⇄</div>`,
+            iconSize: [26, 26],
+            iconAnchor: [13, 13],
+          });
+          const vm = L.marker([vc.latitude, vc.longitude], { icon: viaIcon, draggable: true }).addTo(layer);
+          vm.bindTooltip(`Промежуточная точка ${vi + 1}: перетащите, чтобы изменить маршрут; двойной клик — удалить`);
+          vm.on('dragend', () => {
+            const ll = vm.getLatLng();
+            onMoveViaRef.current?.(vi, { latitude: ll.lat, longitude: ll.lng });
+          });
+          vm.on('dblclick', () => onRemoveViaRef.current?.(vi));
+        });
+      }
 
-      map.fitBounds(L.latLngBounds(latlngs), { padding: [24, 24] });
+      if (lastFitGeomRef.current !== v.geometry) {
+        lastFitGeomRef.current = v.geometry;
+        map.fitBounds(L.latLngBounds(latlngs), { padding: [24, 24] });
+      }
     }
 
     // live position marker (blue)
@@ -167,7 +212,7 @@ export function RouteMapView({
         .addTo(layer)
         .bindTooltip('Я');
     }
-  }, [variants, variantIndex, places, nearby, planPoints]);
+  }, [variants, variantIndex, places, nearby, planPoints, viaCoords]);
 
   // Live position updates + follow mode
   useEffect(() => {

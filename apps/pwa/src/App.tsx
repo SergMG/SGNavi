@@ -13,8 +13,8 @@ import { ROUTING_SERVICE, RoutingEvents } from '@maps/routing';
 import type { RoutingService, Route } from '@maps/routing';
 import { FuelPollingEvents } from '@maps/fuel-polling';
 import type { PollResult } from '@maps/fuel-polling';
-import { fetchAllRouteVariants, polylineLengthMeters, resolvePoint } from '@maps/georoute';
-import type { Point, RouteVariant } from '@maps/georoute';
+import { fetchAllRouteVariants, parseCoordinates, polylineLengthMeters, resolvePoint, routeProgress } from '@maps/georoute';
+import type { Point, RouteOptions, RouteVariant } from '@maps/georoute';
 import { PLACES_SERVICE, PlacesEvents } from '@maps/places';
 import type { PlacesService, Place } from '@maps/places';
 import { RoutesPanel } from './RoutesPanel';
@@ -99,6 +99,7 @@ export function App() {
   const [shownRouteId, setShownRouteId] = useState<string | null>(null);
   const [variants, setVariants] = useState<RouteVariant[]>([]);
   const [variantIndex, setVariantIndex] = useState(0);
+  const [routeOptions, setRouteOptions] = useState<RouteOptions>({});
   const [variantsStatus, setVariantsStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const [variantsError, setVariantsError] = useState('');
   const [focusPoint, setFocusPoint] = useState<{ latitude: number; longitude: number } | null>(null);
@@ -126,6 +127,7 @@ export function App() {
 
         setFuelType(b.ctx.config.get<string>('fuel.type', 'octane_95') ?? 'octane_95');
         setBrandFilter(b.ctx.config.get<string[]>('brands.filter', []) ?? []);
+        setRouteOptions(b.ctx.config.get<RouteOptions>('route.options', {}) ?? {});
 
         const stationsSvc = b.ctx.services.get<StationsService>(STATIONS_SERVICE);
         setSelected(stationsSvc?.list ?? []);
@@ -224,6 +226,17 @@ export function App() {
     window.open(buildSiteUrl(center), '_blank', 'noopener,noreferrer');
   }, [pos]);
 
+  const toggleRouteOption = useCallback(
+    (key: keyof RouteOptions) => {
+      setRouteOptions((prev) => {
+        const next = { ...prev, [key]: !prev[key] };
+        boot?.ctx.config.set('route.options', next);
+        return next;
+      });
+    },
+    [boot],
+  );
+
   const brandMatches = useCallback(
     (s: { brand?: string }) =>
       brandFilter.length === 0 || (!!s.brand && brandFilter.includes(s.brand)),
@@ -258,8 +271,11 @@ export function App() {
       shownRoute.geometry ? 'g' : '',
       shownRoute.distance ?? '',
       shownRoute.duration ?? '',
+      routeOptions.avoidTolls ? 'T' : '',
+      routeOptions.avoidFerries ? 'F' : '',
+      routeOptions.avoidHighways ? 'H' : '',
     ].join('|');
-  }, [shownRoute]);
+  }, [shownRoute, routeOptions]);
 
   const focusOnStation = useCallback(
     (s: { latitude: number; longitude: number }) => {
@@ -319,12 +335,18 @@ export function App() {
           if (!p) throw new Error(`Не найдена точка: ${v}`);
           viaPoints.push(p);
         }
-        const list = await fetchAllRouteVariants(from, to, viaPoints, (partial) => {
-          if (cancelled) return;
-          setVariants(partial);
-          setVariantIndex((prev) => (prev < partial.length ? prev : 0));
-          setVariantsStatus('ready');
-        });
+        const list = await fetchAllRouteVariants(
+          from,
+          to,
+          viaPoints,
+          (partial) => {
+            if (cancelled) return;
+            setVariants(partial);
+            setVariantIndex((prev) => (prev < partial.length ? prev : 0));
+            setVariantsStatus('ready');
+          },
+          routeOptions,
+        );
         if (cancelled) return;
         variantsCache.set(routeKey, list);
         setVariants(list);
@@ -341,6 +363,77 @@ export function App() {
       cancelled = true;
     };
   }, [routeKey]);
+
+  const viaCoords = useMemo(
+    () => (shownRoute?.via ?? []).map((v) => parseCoordinates(v)),
+    [shownRoute],
+  );
+
+  const editVia = useCallback(
+    (nextVia: string[]) => {
+      if (!boot || !shownRoute) return;
+      const svc = boot.ctx.services.get<RoutingService>(ROUTING_SERVICE);
+      if (!svc) return;
+      void svc.update(shownRoute.id, {
+        via: nextVia,
+        geometry: undefined,
+        distance: undefined,
+        duration: undefined,
+        viaLabels: undefined,
+      });
+    },
+    [boot, shownRoute],
+  );
+
+  const addViaPoint = useCallback(
+    (p: Point) => {
+      if (!shownRoute) return;
+      const via = shownRoute.via ?? [];
+      const v = variants[variantIndex];
+      let insertAt = via.length;
+      if (v && v.geometry.length >= 2) {
+        const dNew = routeProgress(p, v.geometry)?.distanceFromStart ?? Infinity;
+        for (let i = 0; i < via.length; i++) {
+          const c = parseCoordinates(via[i]);
+          if (!c) continue;
+          const d = routeProgress(c, v.geometry)?.distanceFromStart ?? Infinity;
+          if (dNew < d) {
+            insertAt = i;
+            break;
+          }
+        }
+      }
+      const next = [
+        ...via.slice(0, insertAt),
+        `${p.latitude.toFixed(6)},${p.longitude.toFixed(6)}`,
+        ...via.slice(insertAt),
+      ];
+      editVia(next);
+    },
+    [shownRoute, variants, variantIndex, editVia],
+  );
+
+  const moveViaPoint = useCallback(
+    (index: number, p: Point) => {
+      if (!shownRoute) return;
+      const via = [...(shownRoute.via ?? [])];
+      if (index < 0 || index >= via.length) return;
+      via[index] = `${p.latitude.toFixed(6)},${p.longitude.toFixed(6)}`;
+      editVia(via);
+    },
+    [shownRoute, editVia],
+  );
+
+  const removeViaPoint = useCallback(
+    (index: number) => {
+      if (!shownRoute) return;
+      const via = [...(shownRoute.via ?? [])];
+      if (index < 0 || index >= via.length) return;
+      via.splice(index, 1);
+      editVia(via);
+    },
+    [shownRoute, editVia],
+  );
 
   return (
     <main className={standalone ? 'shell' : 'shell site'}>
@@ -546,11 +639,51 @@ export function App() {
                 nearby={mapNearby}
                 focus={focusPoint}
                 planPoints={planPoints}
+                viaCoords={viaCoords}
+                onAddVia={addViaPoint}
+                onMoveVia={moveViaPoint}
+                onRemoveVia={removeViaPoint}
+                onPickStation={(s) => addViaPoint({ latitude: s.latitude, longitude: s.longitude })}
                 onSelectVariant={setVariantIndex}
               />
               <button type="button" className="map-back" onClick={() => setShownRouteId(null)}>
                 Скрыть карту
               </button>
+            </section>
+          )}
+
+          {shownRoute && (
+            <section className="card">
+              <h2>Как строить маршрут</h2>
+              <div className="chips">
+                <button
+                  type="button"
+                  className={`chip ${routeOptions.avoidTolls ? 'chip-on' : ''}`}
+                  onClick={() => toggleRouteOption('avoidTolls')}
+                >
+                  Без платных дорог
+                </button>
+                <button
+                  type="button"
+                  className={`chip ${routeOptions.avoidFerries ? 'chip-on' : ''}`}
+                  onClick={() => toggleRouteOption('avoidFerries')}
+                >
+                  Без паромов
+                </button>
+                <button
+                  type="button"
+                  className={`chip ${routeOptions.avoidHighways ? 'chip-on' : ''}`}
+                  onClick={() => toggleRouteOption('avoidHighways')}
+                >
+                  Без автомагистралей
+                </button>
+              </div>
+              <p className="muted">
+                Опции применяются при пересчёте маршрута через Valhalla. Если она недоступна, маршрут считается
+                через OSRM — без учёта этих опций. Жёлтые точки на линии — промежуточные: клик по линии добавляет
+                точку, её можно перетащить; клик по заправке — построить маршрут через неё; двойной клик по
+                точке — удалить.
+              </p>
             </section>
           )}
 
