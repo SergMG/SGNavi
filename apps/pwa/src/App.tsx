@@ -20,6 +20,7 @@ import type { PlacesService, Place } from '@maps/places';
 import { RoutesPanel } from './RoutesPanel';
 import { RouteMapView } from './RouteMapView';
 import { TripPanel } from './TripPanel';
+import { MobileApp } from './MobileApp';
 import { freshnessColor, updatedAtLabel } from './freshness';
 
 function useOnline(): boolean {
@@ -85,6 +86,19 @@ export function App() {
       window.matchMedia('(display-mode: standalone)').matches ||
       (navigator as unknown as { standalone?: boolean }).standalone === true,
   );
+  const forcedMode = useMemo(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('mode');
+    } catch {
+      return null;
+    }
+  }, []);
+  const autoMobile = useMemo(() => {
+    const ua = navigator.userAgent || '';
+    if (/Android|iPhone|iPad|iPod|Mobile|Windows Phone/i.test(ua)) return true;
+    return window.matchMedia('(pointer: coarse)').matches && window.innerWidth < 1100;
+  }, []);
+  const mobileMode = forcedMode === 'mobile' ? true : forcedMode === 'desktop' ? false : autoMobile;
   const [boot, setBoot] = useState<BootResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pos, setPos] = useState<GeoPosition | null>(null);
@@ -435,6 +449,17 @@ export function App() {
     [shownRoute, editVia],
   );
 
+  if (mobileMode) {
+    if (!boot) {
+      return (
+        <main className="shell mobile">
+          <p>Загрузка модулей…</p>
+        </main>
+      );
+    }
+    return <MobileApp boot={boot} />;
+  }
+
   return (
     <main className={standalone ? 'shell' : 'shell site'}>
       <header>
@@ -443,6 +468,9 @@ export function App() {
           {online ? 'сеть есть' : 'нет сети'}
         </span>
       </header>
+      <p className="mode-link">
+        <a href="?mode=mobile">Открыть мобильную версию (для поездки)</a>
+      </p>
 
       {error && (
         <p className="err">

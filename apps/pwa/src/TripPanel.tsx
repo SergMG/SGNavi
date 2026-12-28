@@ -15,6 +15,7 @@ import { buildNavigatorUrl, buildNavigatorUrlTo } from '@maps/maps';
 import type { BootResult } from './bootstrap';
 import { freshnessColor, updatedAtLabel } from './freshness';
 import { CandidateMap } from './CandidateMap';
+import { encodeTrip } from './tripTransfer';
 
 interface TripStation {
   id: string;
@@ -91,6 +92,8 @@ export function TripPanel({
   const [altIds, setAltIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [exportCode, setExportCode] = useState<string | null>(null);
+  const [exportMsg, setExportMsg] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -386,6 +389,43 @@ export function TripPanel({
     }
   }, [boot]);
 
+  useEffect(() => {
+    setExportCode(null);
+    setExportMsg(null);
+  }, [activePlan?.updatedAt]);
+
+  const doExport = useCallback(async () => {
+    if (!activePlan || activePlan.stops.length === 0) return;
+    const code = await encodeTrip({
+      name: route?.name ?? activePlan.routeName,
+      start: route?.fromLabel ?? route?.from ?? 'Старт',
+      stops: activePlan.stops,
+    });
+    setExportCode(code);
+    setExportMsg(`Код готов: ${code.length} символов. Скопируйте его или скачайте файл и отправьте на телефон.`);
+  }, [activePlan, route]);
+
+  const copyExport = useCallback(async () => {
+    if (!exportCode) return;
+    try {
+      await navigator.clipboard.writeText(exportCode);
+      setExportMsg('Код скопирован в буфер обмена');
+    } catch {
+      setExportMsg('Не удалось скопировать — выделите текст в поле и скопируйте вручную');
+    }
+  }, [exportCode]);
+
+  const downloadExport = useCallback(() => {
+    if (!exportCode || !activePlan) return;
+    const blob = new Blob([exportCode], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(activePlan.routeName || 'route').replace(/[\\/:*?"<>|]/g, '_').slice(0, 60)}.sgnavi.txt`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }, [exportCode, activePlan]);
+
   const openNavigator = useCallback(
     (to: { latitude: number; longitude: number }, from?: { latitude: number; longitude: number } | null) => {
       window.location.href = from
@@ -651,6 +691,36 @@ export function TripPanel({
                 );
               })}
             </ul>
+          )}
+
+          {stops.length > 0 && (
+            <div className="trip-export">
+              <div className="actions">
+                <button type="button" onClick={() => void doExport()}>
+                  📱 Экспорт для телефона
+                </button>
+              </div>
+              {exportCode && (
+                <>
+                  <textarea
+                    className="export-code"
+                    readOnly
+                    value={exportCode}
+                    rows={4}
+                    onFocus={(e) => e.target.select()}
+                  />
+                  <div className="actions">
+                    <button type="button" className="mini" onClick={() => void copyExport()}>
+                      Скопировать код
+                    </button>
+                    <button type="button" className="mini" onClick={downloadExport}>
+                      Скачать файлом
+                    </button>
+                  </div>
+                </>
+              )}
+              {exportMsg && <p className="muted">{exportMsg}</p>}
+            </div>
           )}
 
           {activePlan.finished && allDone && <p className="hit">Поездка завершена ✓</p>}
