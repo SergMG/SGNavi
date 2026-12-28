@@ -48,6 +48,17 @@ interface TripPlan {
   updatedAt: number;
 }
 
+interface TripDraft {
+  routeId: string;
+  variantIndex: number;
+  savedAt: number;
+  candidatePoint: Point | null;
+  candidateInfo: { distance: number; time: number } | null;
+  candidates: StationData[];
+  preferredId: string | null;
+  altIds: string[];
+}
+
 interface TripPanelProps {
   boot: BootResult;
   route: Route | null;
@@ -55,6 +66,10 @@ interface TripPanelProps {
   variantIndex: number;
   fuelType: string;
   brandFilter: string[];
+  viaCoords?: (Point | null)[];
+  onAddVia?: (p: Point) => void;
+  onMoveVia?: (index: number, p: Point) => void;
+  onRemoveVia?: (index: number) => void;
   onCandidates: (list: StationData[]) => void;
   onPlanPoints: (pts: { step: number; latitude: number; longitude: number; distance: number; time: number }[]) => void;
 }
@@ -78,6 +93,10 @@ export function TripPanel({
   variantIndex,
   fuelType,
   brandFilter,
+  viaCoords,
+  onAddVia,
+  onMoveVia,
+  onRemoveVia,
   onCandidates,
   onPlanPoints,
 }: TripPanelProps) {
@@ -94,13 +113,29 @@ export function TripPanel({
   const [msg, setMsg] = useState<string | null>(null);
   const [exportCode, setExportCode] = useState<string | null>(null);
   const [exportMsg, setExportMsg] = useState<string | null>(null);
+  const [pendingDraft, setPendingDraft] = useState<TripDraft | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
         const saved = await boot.ctx.storage.get<TripPlan>('trip', 'plan');
-        if (!cancelled && saved) setPlan(saved);
+        if (!cancelled && saved) {
+          setPlan(saved);
+          setStepMode(saved.stepMode);
+          setStepValue(String(saved.stepValue));
+          setRadiusKm(String(saved.radiusKm));
+        }
+        const draft = await boot.ctx.storage.get<TripDraft>('trip', 'draft');
+        if (
+          !cancelled &&
+          draft &&
+          saved &&
+          draft.routeId === saved.routeId &&
+          draft.variantIndex === saved.variantIndex
+        ) {
+          setPendingDraft(draft);
+        }
       } catch {
         // ignore
       }
@@ -146,6 +181,36 @@ export function TripPanel({
     setCandidateInfo(null);
     setMsg(null);
   }, [route?.id, variantIndex]);
+
+  // восстановление черновика кнопки «Сохранить маршрут», когда маршрут снова открыт
+  useEffect(() => {
+    if (!activePlan || !pendingDraft) return;
+    if (pendingDraft.routeId !== activePlan.routeId || pendingDraft.variantIndex !== activePlan.variantIndex) return;
+    setCandidates(pendingDraft.candidates ?? []);
+    setCandidatePoint(pendingDraft.candidatePoint ?? null);
+    setCandidateInfo(pendingDraft.candidateInfo ?? null);
+    setPreferredId(pendingDraft.preferredId ?? null);
+    setAltIds(pendingDraft.altIds ?? []);
+    setPendingDraft(null);
+  }, [activePlan, pendingDraft]);
+
+  // после перестройки маршрута (via) пересчитать расстояние точки по новой геометрии
+  useEffect(() => {
+    if (!candidatePoint || !variant) return;
+    const pr = routeProgress(candidatePoint, variant.geometry);
+    if (!pr) return;
+    setCandidateInfo((prev) =>
+      prev
+        ? {
+            distance: pr.distanceFromStart,
+            time:
+              variant.duration > 0 && variant.distance > 0
+                ? variant.duration * (pr.distanceFromStart / variant.distance)
+                : 0,
+          }
+        : prev,
+    );
+  }, [variant, candidatePoint]);
 
   const stepMeters = useCallback(
     (v: RouteVariant, value: number): number => {
@@ -226,6 +291,15 @@ export function TripPanel({
 
   const pickStation = useCallback(
     (s: StationData) => {
+      // повторный клик по отмеченной заправке — снять отметку («основная» или «запасная»)
+      if (preferredId === s.id) {
+        setPreferredId(null);
+        return;
+      }
+      if (altIds.includes(s.id)) {
+        setAltIds((prev) => prev.filter((x) => x !== s.id));
+        return;
+      }
       setPreferredId(s.id);
       setAltIds((prev) => prev.filter((x) => x !== s.id));
       const pp = { latitude: s.latitude, longitude: s.longitude };
@@ -241,7 +315,7 @@ export function TripPanel({
         });
       }
     },
-    [variant],
+    [variant, preferredId, altIds],
   );
 
   const searchFurther = useCallback(async () => {
@@ -302,18 +376,33 @@ export function TripPanel({
     await loadCandidates(variant, sm);
   }, [route, variant, variantIndex, stepMode, stepValue, radiusKm, boot, stepMeters, loadCandidates]);
 
-  const continuePlanning = useCallback(async () => {
+  const planNextSegment = useCallback(async () => {
     if (!activePlan || !variant) return;
-    const last = activePlan.stops.length > 0 ? activePlan.stops[activePlan.stops.length - 1] : null;
-    const anchor = last ? last.distanceAlong : 0;
-    const sm = stepMeters(variant, activePlan.stepValue);
-    if (!(sm > 0)) {
-      setMsg('Не удалось рассчитать отрезок');
+    const value = Number(String(stepValue).replace(',', '.'));
+    if (!(value > 0)) {
+      setMsg('Укажите положительный параметр отрезка');
       return;
     }
+    const radius = Number(String(radiusKm).replace(',', '.')) || 3;
+    const sm = stepMeters(variant, value);
+    if (!(sm > 0)) {
+      setMsg('Не удалось рассчитать отрезок (для «часов» нужна длительность маршрута)');
+      return;
+    }
+    const last = activePlan.stops.length > 0 ? activePlan.stops[activePlan.stops.length - 1] : null;
+    const anchor = last ? last.distanceAlong : 0;
     const target = anchor + sm;
+    const updated: TripPlan = {
+      ...activePlan,
+      stepMode,
+      stepValue: value,
+      radiusKm: radius,
+      updatedAt: Date.now(),
+    };
+    setPlan(updated);
+    await boot.ctx.storage.set('trip', 'plan', updated);
     if (target >= variant.distance - 1) {
-      const done: TripPlan = { ...activePlan, finished: true, updatedAt: Date.now() };
+      const done: TripPlan = { ...updated, finished: true, updatedAt: Date.now() };
       setPlan(done);
       await boot.ctx.storage.set('trip', 'plan', done);
       setCandidates([]); setCandidatePoint(null);
@@ -322,7 +411,7 @@ export function TripPanel({
       return;
     }
     await loadCandidates(variant, target);
-  }, [activePlan, variant, boot, stepMeters, loadCandidates]);
+  }, [activePlan, variant, stepMode, stepValue, radiusKm, boot, stepMeters, loadCandidates]);
 
   const confirmStop = useCallback(async () => {
     if (!activePlan || !variant || !preferredId) return;
@@ -358,9 +447,13 @@ export function TripPanel({
       setCandidateInfo(null);
       setMsg('Это последняя заправка перед финишем — план поездки готов');
     } else {
-      await loadCandidates(variant, target);
+      setCandidates([]); setCandidatePoint(null);
+      setPreferredId(null);
+      setAltIds([]);
+      setCandidateInfo(null);
+      setMsg('Отрезок добавлен. Проверьте параметры следующего отрезка и нажмите «Рассчитать следующий отрезок →».');
     }
-  }, [activePlan, variant, preferredId, candidates, altIds, candidateInfo, boot, stepMeters, loadCandidates]);
+  }, [activePlan, variant, preferredId, candidates, altIds, candidateInfo, boot, stepMeters]);
 
   const completeStop = useCallback(
     async (index: number) => {
@@ -384,10 +477,31 @@ export function TripPanel({
     setMsg(null);
     try {
       await boot.ctx.storage.remove('trip', 'plan');
+      await boot.ctx.storage.remove('trip', 'draft');
     } catch {
       // ignore
     }
   }, [boot]);
+
+  const saveTrip = useCallback(async () => {
+    if (!activePlan) return;
+    const now = Date.now();
+    const updated: TripPlan = { ...activePlan, updatedAt: now };
+    setPlan(updated);
+    await boot.ctx.storage.set('trip', 'plan', updated);
+    const draft: TripDraft = {
+      routeId: activePlan.routeId,
+      variantIndex: activePlan.variantIndex,
+      savedAt: now,
+      candidatePoint,
+      candidateInfo,
+      candidates,
+      preferredId,
+      altIds,
+    };
+    await boot.ctx.storage.set('trip', 'draft', draft);
+    setMsg(`Маршрут сохранён (${new Date(now).toLocaleTimeString()}) — после перезапуска продолжим с этого места.`);
+  }, [activePlan, candidatePoint, candidateInfo, candidates, preferredId, altIds, boot]);
 
   useEffect(() => {
     setExportCode(null);
@@ -527,6 +641,10 @@ export function TripPanel({
                   stations={shownCandidates}
                   preferredId={preferredId}
                   routeGeometry={variant?.geometry}
+                  viaCoords={viaCoords}
+                  onAddVia={onAddVia}
+                  onMoveVia={onMoveVia}
+                  onRemoveVia={onRemoveVia}
                   onMovePoint={moveCandidate}
                   onPickStation={pickStation}
                 />
@@ -537,7 +655,9 @@ export function TripPanel({
               </div>
               <p className="muted">
                 Точку можно перетащить на карте; клик по заправке — сделать её основной (она поднимается в начало
-                списка). «Искать дальше по маршруту» добавляет заправки дальше — отметьте их как запасные.
+                списка), повторный клик — снять отметку. «Искать дальше по маршруту» добавляет заправки дальше —
+                отметьте их как запасные. Клик по линии маршрута ставит промежуточную точку (жёлтая ⇄, её можно
+                перетащить), маршрут перестроится через неё — и на этой карте тоже.
               </p>
               {shownCandidates.length === 0 && (
                 <p className="muted">
@@ -563,8 +683,12 @@ export function TripPanel({
                             type="button"
                             className={`chip ${isPref ? 'chip-on' : ''}`}
                             onClick={() => {
-                              setPreferredId(c.id);
-                              setAltIds((prev) => prev.filter((x) => x !== c.id));
+                              if (isPref) {
+                                setPreferredId(null);
+                              } else {
+                                setPreferredId(c.id);
+                                setAltIds((prev) => prev.filter((x) => x !== c.id));
+                              }
                             }}
                           >
                             Основная
@@ -725,12 +849,60 @@ export function TripPanel({
 
           {activePlan.finished && allDone && <p className="hit">Поездка завершена ✓</p>}
 
+          {!activePlan.finished && candidates.length === 0 && !loading && (
+            <div className="step-form">
+              <p className="muted">
+                {stops.length === 0
+                  ? 'Как считать первый отрезок?'
+                  : 'Как считать следующий отрезок? Параметры подставлены от предыдущего — можно изменить.'}
+              </p>
+              <div className="row">
+                <button
+                  type="button"
+                  className={`chip ${stepMode === 'km' ? 'chip-on' : ''}`}
+                  onClick={() => setStepMode('km')}
+                >
+                  км
+                </button>
+                <button
+                  type="button"
+                  className={`chip ${stepMode === 'hours' ? 'chip-on' : ''}`}
+                  onClick={() => setStepMode('hours')}
+                >
+                  часы
+                </button>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="any"
+                  value={stepValue}
+                  onChange={(e) => setStepValue(e.target.value)}
+                  style={{ width: 90 }}
+                />
+                <span className="muted">радиус поиска, км</span>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="any"
+                  value={radiusKm}
+                  onChange={(e) => setRadiusKm(e.target.value)}
+                  style={{ width: 70 }}
+                />
+              </div>
+              <div className="actions">
+                <button type="button" onClick={() => void planNextSegment()}>
+                  {stops.length === 0 ? 'Рассчитать первую точку' : 'Рассчитать следующий отрезок →'}
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="actions">
-            {!activePlan.finished && candidates.length === 0 && !loading && (
-              <button type="button" onClick={() => void continuePlanning()}>
-                {stops.length === 0 ? 'Рассчитать первую точку' : 'Следующая точка →'}
-              </button>
-            )}
+            <button type="button" className="mini" onClick={() => void saveTrip()}>
+              💾 Сохранить маршрут
+            </button>
             <button type="button" className="mini" onClick={() => void resetPlan()}>
               Сбросить план
             </button>

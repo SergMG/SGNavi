@@ -10,8 +10,12 @@ interface Props {
   stations: StationData[];
   preferredId: string | null;
   routeGeometry?: Point[];
+  viaCoords?: (Point | null)[];
   onMovePoint: (p: Point) => void;
   onPickStation: (s: StationData) => void;
+  onAddVia?: (p: Point) => void;
+  onMoveVia?: (index: number, p: Point) => void;
+  onRemoveVia?: (index: number) => void;
 }
 
 export function CandidateMap({
@@ -19,8 +23,12 @@ export function CandidateMap({
   stations,
   preferredId,
   routeGeometry,
+  viaCoords,
   onMovePoint,
   onPickStation,
+  onAddVia,
+  onMoveVia,
+  onRemoveVia,
 }: Props) {
   const elRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -31,6 +39,13 @@ export function CandidateMap({
   const onPickRef = useRef(onPickStation);
   onMoveRef.current = onMovePoint;
   onPickRef.current = onPickStation;
+  const onAddViaRef = useRef(onAddVia);
+  const onMoveViaRef = useRef(onMoveVia);
+  const onRemoveViaRef = useRef(onRemoveVia);
+  const viaLayerRef = useRef<L.LayerGroup | null>(null);
+  onAddViaRef.current = onAddVia;
+  onMoveViaRef.current = onMoveVia;
+  onRemoveViaRef.current = onRemoveVia;
 
   useEffect(() => {
     const el = elRef.current;
@@ -44,8 +59,10 @@ export function CandidateMap({
       color: '#2f7ef7',
       weight: 5,
       opacity: 0.9,
-      interactive: false,
     }).addTo(map);
+    routeLine.on('click', (e: L.LeafletMouseEvent) => {
+      onAddViaRef.current?.({ latitude: e.latlng.lat, longitude: e.latlng.lng });
+    });
     routeLineRef.current = routeLine;
 
     const icon = L.divIcon({
@@ -61,6 +78,7 @@ export function CandidateMap({
     });
     pointMarkerRef.current = marker;
     stationLayerRef.current = L.layerGroup().addTo(map);
+    viaLayerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
     const t = window.setTimeout(() => map.invalidateSize(), 50);
     return () => {
@@ -70,6 +88,7 @@ export function CandidateMap({
       pointMarkerRef.current = null;
       stationLayerRef.current = null;
       routeLineRef.current = null;
+      viaLayerRef.current = null;
     };
     // only on mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -85,6 +104,29 @@ export function CandidateMap({
     }
     line.setLatLngs(routeGeometry.map((p) => [p.latitude, p.longitude] as [number, number]));
   }, [routeGeometry]);
+
+  // via points — same interaction as on the main route map
+  useEffect(() => {
+    const layer = viaLayerRef.current;
+    if (!layer) return;
+    layer.clearLayers();
+    (viaCoords ?? []).forEach((vc, vi) => {
+      if (!vc) return;
+      const icon = L.divIcon({
+        className: 'via-div-icon',
+        html: '<div class="via-dot">⇄</div>',
+        iconSize: [26, 26],
+        iconAnchor: [13, 13],
+      });
+      const vm = L.marker([vc.latitude, vc.longitude], { icon, draggable: true }).addTo(layer);
+      vm.bindTooltip(`Промежуточная точка ${vi + 1}: перетащите, чтобы изменить маршрут; двойной клик — удалить`);
+      vm.on('dragend', () => {
+        const ll = vm.getLatLng();
+        onMoveViaRef.current?.(vi, { latitude: ll.lat, longitude: ll.lng });
+      });
+      vm.on('dblclick', () => onRemoveViaRef.current?.(vi));
+    });
+  }, [viaCoords]);
 
   // move the draggable point marker when point changes (drag end / station click)
   useEffect(() => {

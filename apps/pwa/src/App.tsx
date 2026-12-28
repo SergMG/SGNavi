@@ -147,7 +147,13 @@ export function App() {
         setSelected(stationsSvc?.list ?? []);
 
         const routingSvc = b.ctx.services.get<RoutingService>(ROUTING_SERVICE);
-        setRoutes(routingSvc?.list ?? []);
+        const routeList = routingSvc?.list ?? [];
+        setRoutes(routeList);
+        const lastShown = b.ctx.config.get<string>('route.shown', '');
+        if (lastShown && routeList.some((r) => r.id === lastShown)) {
+          setShownRouteId(lastShown);
+          setSelectedRouteId(lastShown);
+        }
 
         const placesSvc = b.ctx.services.get<PlacesService>(PLACES_SERVICE);
         setPlaces(placesSvc?.list ?? []);
@@ -572,6 +578,7 @@ export function App() {
                 onChange={(e) => {
                   setSelectedRouteId(e.target.value);
                   if (e.target.value) setShownRouteId(e.target.value);
+                  boot.ctx.config.set('route.shown', e.target.value);
                 }}
               >
                 <option value="">— выберите маршрут —</option>
@@ -647,6 +654,7 @@ export function App() {
             onShowRoute={(id) => {
               setShownRouteId(id);
               setSelectedRouteId(id);
+              boot.ctx.config.set('route.shown', id);
               window.setTimeout(
                 () => document.querySelector('.map-card')?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
                 150,
@@ -674,7 +682,14 @@ export function App() {
                 onPickStation={(s) => addViaPoint({ latitude: s.latitude, longitude: s.longitude })}
                 onSelectVariant={setVariantIndex}
               />
-              <button type="button" className="map-back" onClick={() => setShownRouteId(null)}>
+              <button
+                type="button"
+                className="map-back"
+                onClick={() => {
+                  setShownRouteId(null);
+                  boot.ctx.config.set('route.shown', '');
+                }}
+              >
                 Скрыть карту
               </button>
             </section>
@@ -722,6 +737,10 @@ export function App() {
             variantIndex={variantIndex}
             fuelType={fuelType}
             brandFilter={brandFilter}
+            viaCoords={viaCoords}
+            onAddVia={addViaPoint}
+            onMoveVia={moveViaPoint}
+            onRemoveVia={removeViaPoint}
             onCandidates={setTripCandidates}
             onPlanPoints={setPlanPoints}
           />
