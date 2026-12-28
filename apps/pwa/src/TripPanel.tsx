@@ -109,6 +109,7 @@ export function TripPanel({
   const [candidateInfo, setCandidateInfo] = useState<{ distance: number; time: number } | null>(null);
   const [preferredId, setPreferredId] = useState<string | null>(null);
   const [altIds, setAltIds] = useState<string[]>([]);
+  const [highlightId, setHighlightId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [exportCode, setExportCode] = useState<string | null>(null);
@@ -179,6 +180,7 @@ export function TripPanel({
     setPreferredId(null);
     setAltIds([]);
     setCandidateInfo(null);
+    setHighlightId(null);
     setMsg(null);
   }, [route?.id, variantIndex]);
 
@@ -256,6 +258,7 @@ export function TripPanel({
           setCandidates(list);
           setPreferredId(null);
           setAltIds([]);
+          setHighlightId(null);
         }
         if (list.length === 0) {
           setMsg(
@@ -289,34 +292,14 @@ export function TripPanel({
     [fetchStationsAround],
   );
 
-  const pickStation = useCallback(
-    (s: StationData) => {
-      // повторный клик по отмеченной заправке — снять отметку («основная» или «запасная»)
-      if (preferredId === s.id) {
-        setPreferredId(null);
-        return;
-      }
-      if (altIds.includes(s.id)) {
-        setAltIds((prev) => prev.filter((x) => x !== s.id));
-        return;
-      }
-      setPreferredId(s.id);
-      setAltIds((prev) => prev.filter((x) => x !== s.id));
-      const pp = { latitude: s.latitude, longitude: s.longitude };
-      setCandidatePoint(pp);
-      const pr = variant ? routeProgress(pp, variant.geometry) : null;
-      if (pr) {
-        setCandidateInfo({
-          distance: pr.distanceFromStart,
-          time:
-            variant && variant.duration > 0 && variant.distance > 0
-              ? variant.duration * (pr.distanceFromStart / variant.distance)
-              : 0,
-        });
-      }
-    },
-    [variant, preferredId, altIds],
-  );
+  const highlightStation = useCallback((s: StationData) => {
+    setHighlightId(s.id);
+  }, []);
+
+  useEffect(() => {
+    if (!highlightId) return;
+    document.getElementById(`cand-row-${highlightId}`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [highlightId]);
 
   const searchFurther = useCallback(async () => {
     if (!activePlan || !variant || !candidateInfo) return;
@@ -451,6 +434,7 @@ export function TripPanel({
       setPreferredId(null);
       setAltIds([]);
       setCandidateInfo(null);
+      setHighlightId(null);
       setMsg('Отрезок добавлен. Проверьте параметры следующего отрезка и нажмите «Рассчитать следующий отрезок →».');
     }
   }, [activePlan, variant, preferredId, candidates, altIds, candidateInfo, boot, stepMeters]);
@@ -646,7 +630,7 @@ export function TripPanel({
                   onMoveVia={onMoveVia}
                   onRemoveVia={onRemoveVia}
                   onMovePoint={moveCandidate}
-                  onPickStation={pickStation}
+                  onPickStation={highlightStation}
                 />
               )}
               <div className="status">
@@ -654,10 +638,11 @@ export function TripPanel({
                 {candidateInfo.time > 0 ? ` · ~${formatDuration(candidateInfo.time)}` : ''}
               </div>
               <p className="muted">
-                Точку можно перетащить на карте; клик по заправке — сделать её основной (она поднимается в начало
-                списка), повторный клик — снять отметку. «Искать дальше по маршруту» добавляет заправки дальше —
-                отметьте их как запасные. Клик по линии маршрута ставит промежуточную точку (жёлтая ⇄, её можно
-                перетащить), маршрут перестроится через неё — и на этой карте тоже.
+                Клик по заправке на карте выделяет её строку в списке — отметьте её кнопками «Основная» или
+                «Запасная» (повторный клик по кнопке снимает отметку). Точку ◎ можно перетащить. «Искать дальше
+                по маршруту» добавляет заправки дальше. Клик по линии маршрута ставит промежуточную точку
+                (жёлтая ⇄, её можно перетащить), двойной клик по ней — удалить; маршрут перестроится через неё —
+                и на этой карте тоже.
               </p>
               {shownCandidates.length === 0 && (
                 <p className="muted">
@@ -668,8 +653,12 @@ export function TripPanel({
                 {shownCandidates.map((c) => {
                   const isPref = preferredId === c.id;
                   const isAlt = altIds.includes(c.id);
+                  const prC = variant ? routeProgress(c, variant.geometry) : null;
+                  const fromStart = prC ? prC.distanceFromStart : null;
+                  const prevAnchor = stops.length > 0 ? stops[stops.length - 1].distanceAlong : 0;
+                  const fromPrev = fromStart !== null ? Math.max(0, fromStart - prevAnchor) : null;
                   return (
-                    <li key={c.id} className="station">
+                    <li key={c.id} id={`cand-row-${c.id}`} className={`station ${highlightId === c.id ? 'station-highlight' : ''}`}>
                       <div className="station-head">
                         <span className="station-name">
                           <span
@@ -677,6 +666,12 @@ export function TripPanel({
                             style={{ background: freshnessColor(c.osmUpdatedAt) }}
                           />
                           {c.name}
+                          {fromStart !== null && (
+                            <span className="station-dist">
+                              {' '}· {formatDistance(fromStart) || '0 км'} от старта
+                              {fromPrev !== null ? ` (${formatDistance(fromPrev) || '0 км'} от предыдущей точки)` : ''}
+                            </span>
+                          )}
                         </span>
                         <div className="row">
                           <button

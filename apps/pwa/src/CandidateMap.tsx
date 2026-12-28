@@ -124,7 +124,10 @@ export function CandidateMap({
         const ll = vm.getLatLng();
         onMoveViaRef.current?.(vi, { latitude: ll.lat, longitude: ll.lng });
       });
-      vm.on('dblclick', () => onRemoveViaRef.current?.(vi));
+      vm.on('dblclick', (ev: L.LeafletMouseEvent) => {
+        if (ev.originalEvent) L.DomEvent.stopPropagation(ev.originalEvent);
+        onRemoveViaRef.current?.(vi);
+      });
     });
   }, [viaCoords]);
 
@@ -152,7 +155,7 @@ export function CandidateMap({
         fillOpacity: 1,
       })
         .addTo(layer)
-        .bindTooltip(`${s.name} · ${updatedAtLabel(s.osmUpdatedAt)}`);
+        .bindTooltip(`${s.name} · ${updatedAtLabel(s.osmUpdatedAt)} · клик — выделить строку`);
       m.on('click', () => onPickRef.current(s));
     }
   }, [stations, preferredId]);

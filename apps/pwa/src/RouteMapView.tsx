@@ -189,7 +189,10 @@ export function RouteMapView({
             const ll = vm.getLatLng();
             onMoveViaRef.current?.(vi, { latitude: ll.lat, longitude: ll.lng });
           });
-          vm.on('dblclick', () => onRemoveViaRef.current?.(vi));
+          vm.on('dblclick', (ev: L.LeafletMouseEvent) => {
+            if (ev.originalEvent) L.DomEvent.stopPropagation(ev.originalEvent);
+            onRemoveViaRef.current?.(vi);
+          });
         });
       }
 
