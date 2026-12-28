@@ -9,15 +9,24 @@ interface Props {
   point: Point;
   stations: StationData[];
   preferredId: string | null;
+  routeGeometry?: Point[];
   onMovePoint: (p: Point) => void;
   onPickStation: (s: StationData) => void;
 }
 
-export function CandidateMap({ point, stations, preferredId, onMovePoint, onPickStation }: Props) {
+export function CandidateMap({
+  point,
+  stations,
+  preferredId,
+  routeGeometry,
+  onMovePoint,
+  onPickStation,
+}: Props) {
   const elRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const pointMarkerRef = useRef<L.Marker | null>(null);
   const stationLayerRef = useRef<L.LayerGroup | null>(null);
+  const routeLineRef = useRef<L.Polyline | null>(null);
   const onMoveRef = useRef(onMovePoint);
   const onPickRef = useRef(onPickStation);
   onMoveRef.current = onMovePoint;
@@ -31,6 +40,13 @@ export function CandidateMap({ point, stations, preferredId, onMovePoint, onPick
       maxZoom: 19,
       attribution: '&copy; OpenStreetMap contributors',
     }).addTo(map);
+    const routeLine = L.polyline([], {
+      color: '#2f7ef7',
+      weight: 5,
+      opacity: 0.9,
+      interactive: false,
+    }).addTo(map);
+    routeLineRef.current = routeLine;
 
     const icon = L.divIcon({
       className: 'cand-div-icon',
@@ -53,10 +69,22 @@ export function CandidateMap({ point, stations, preferredId, onMovePoint, onPick
       mapRef.current = null;
       pointMarkerRef.current = null;
       stationLayerRef.current = null;
+      routeLineRef.current = null;
     };
     // only on mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // the main route line, so stations can be judged against the trip route
+  useEffect(() => {
+    const line = routeLineRef.current;
+    if (!line) return;
+    if (!routeGeometry || routeGeometry.length < 2) {
+      line.setLatLngs([]);
+      return;
+    }
+    line.setLatLngs(routeGeometry.map((p) => [p.latitude, p.longitude] as [number, number]));
+  }, [routeGeometry]);
 
   // move the draggable point marker when point changes (drag end / station click)
   useEffect(() => {

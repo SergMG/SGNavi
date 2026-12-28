@@ -486,6 +486,7 @@ export function TripPanel({
                   point={candidatePoint}
                   stations={shownCandidates}
                   preferredId={preferredId}
+                  routeGeometry={variant?.geometry}
                   onMovePoint={moveCandidate}
                   onPickStation={pickStation}
                 />
